@@ -6722,3 +6722,38 @@ html[data-theme="dark"] .bonj-auth-logo {
     grid-template-columns: 1fr;
   }
 }
+
+/* QR menu "Yakında" switch */
+.admin-menu-status { display: flex; align-items: center; justify-content: space-between; gap: 28px; margin: 0 0 22px; padding: 22px 26px; border: 1px solid rgba(23, 17, 20, 0.16); border-radius: 16px; background: rgba(255, 255, 255, 0.55); transition: border-color 0.25s ease, background 0.25s ease; }
+.admin-menu-status.is-soon { border-color: rgba(169, 25, 64, 0.45); background: linear-gradient(100deg, rgba(169, 25, 64, 0.1), rgba(217, 160, 102, 0.12)); }
+.admin-menu-status-copy { display: grid; gap: 8px; min-width: 0; }
+.admin-menu-status-copy strong { font-family: var(--serif); font-size: 22px; font-weight: 400; line-height: 1.2; }
+.admin-menu-status-copy p { margin: 0; max-width: 620px; font-size: 12px; line-height: 1.65; color: rgba(23, 17, 20, 0.6); }
+.admin-menu-status-copy p a { color: #a91940; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
+.admin-menu-status-error { color: #b3261e !important; font-weight: 800; }
+.admin-menu-status-badge { justify-self: start; display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 100px; background: rgba(23, 17, 20, 0.07); font-size: 9px; font-weight: 900; letter-spacing: 0.16em; }
+.admin-menu-status-badge i { width: 7px; height: 7px; border-radius: 50%; background: #3f9d4b; box-shadow: 0 0 0 4px rgba(63, 157, 75, 0.18); }
+.admin-menu-status.is-soon .admin-menu-status-badge { background: rgba(169, 25, 64, 0.12); color: #a91940; }
+.admin-menu-status.is-soon .admin-menu-status-badge i { background: #a91940; box-shadow: 0 0 0 4px rgba(169, 25, 64, 0.18); }
+
+.admin-menu-switch { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 14px; min-height: 52px; padding: 0 20px 0 10px; border: 1px solid rgba(23, 17, 20, 0.18); border-radius: 100px; background: #fff; color: #171114; font-size: 11px; font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease; }
+.admin-menu-switch:disabled { opacity: 0.6; cursor: progress; }
+.admin-menu-switch i { position: relative; width: 52px; height: 30px; border-radius: 100px; background: #c8bfc0; transition: background 0.2s ease; }
+.admin-menu-switch i::after { content: ""; position: absolute; top: 4px; left: 4px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); transition: transform 0.2s ease; }
+.admin-menu-switch.is-on { background: #a91940; border-color: #a91940; color: #fff; }
+.admin-menu-switch.is-on i { background: rgba(255, 255, 255, 0.32); }
+.admin-menu-switch.is-on i::after { transform: translateX(22px); }
+
+html[data-theme="dark"] .admin-menu-status { border-color: rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.04); }
+html[data-theme="dark"] .admin-menu-status.is-soon { border-color: rgba(255, 107, 148, 0.5); background: linear-gradient(100deg, rgba(169, 25, 64, 0.28), rgba(217, 160, 102, 0.1)); }
+html[data-theme="dark"] .admin-menu-status-copy p { color: rgba(255, 255, 255, 0.64); }
+html[data-theme="dark"] .admin-menu-status-copy p a { color: #ff8aa9; }
+html[data-theme="dark"] .admin-menu-status-badge { background: rgba(255, 255, 255, 0.09); }
+html[data-theme="dark"] .admin-menu-status.is-soon .admin-menu-status-badge { background: rgba(255, 107, 148, 0.18); color: #ff9bb5; }
+html[data-theme="dark"] .admin-menu-switch { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.2); color: #f2ecdf; }
+html[data-theme="dark"] .admin-menu-switch.is-on { background: #a91940; border-color: #d92455; color: #fff; }
+
+@media (max-width: 760px) {
+  .admin-menu-status { flex-direction: column; align-items: stretch; padding: 18px; }
+  .admin-menu-switch { justify-content: center; }
+}

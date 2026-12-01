@@ -673,6 +673,14 @@ export const posHardwareSettings = pgTable(
   ],
 );
 
+export const siteSettings = pgTable("site_settings", {
+  key: varchar("key", { length: 64 }).primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
 export type Category = typeof categories.$inferSelect;
 export type MenuItemRecord = typeof menuItems.$inferSelect;
 export type ContactMessageRecord = typeof contactMessages.$inferSelect;

@@ -1,0 +1,221 @@
+/* "Yakında" screen shown on /menu while the digital menu is being prepared.
+   Fixed full-screen overlay so it covers the public header/footer in both themes. */
+.cs-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: max(28px, env(safe-area-inset-top)) 24px max(28px, env(safe-area-inset-bottom));
+  background:
+    radial-gradient(120% 90% at 50% 0%, #4a0f26 0%, rgba(74, 15, 38, 0) 60%),
+    radial-gradient(90% 70% at 50% 110%, #5a1230 0%, rgba(90, 18, 48, 0) 65%),
+    #140c10;
+  color: #f6eee0;
+  text-align: center;
+  isolation: isolate;
+}
+
+/* Soft drifting light */
+.cs-orb {
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+  filter: blur(70px);
+  opacity: 0.55;
+  will-change: transform;
+}
+.cs-orb-a { width: 46vmax; height: 46vmax; top: -18vmax; left: -14vmax; background: #a91940; animation: cs-drift-a 22s ease-in-out infinite alternate; }
+.cs-orb-b { width: 38vmax; height: 38vmax; bottom: -16vmax; right: -12vmax; background: #d9a066; opacity: 0.32; animation: cs-drift-b 26s ease-in-out infinite alternate; }
+.cs-orb-c { width: 24vmax; height: 24vmax; top: 38%; left: 58%; background: #7a1633; opacity: 0.45; animation: cs-drift-c 18s ease-in-out infinite alternate; }
+
+/* Subtle film grain for a printed-paper feel */
+.cs-grain {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0.09;
+  mix-blend-mode: overlay;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+.cs-frame {
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  animation: cs-rise 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Logo with slowly orbiting rings */
+.cs-mark {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  display: grid;
+  place-items: center;
+  margin-bottom: clamp(22px, 5vh, 38px);
+}
+.cs-logo { width: 74px; height: 74px; position: relative; z-index: 1; }
+.cs-ring { position: absolute; border-radius: 50%; border: 1px solid rgba(246, 238, 224, 0.2); }
+.cs-ring-outer { inset: 0; border-style: dashed; animation: cs-spin 40s linear infinite; }
+.cs-ring-inner { inset: 14px; border-color: rgba(217, 160, 102, 0.45); animation: cs-spin 26s linear infinite reverse; }
+.cs-ring-inner::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: 50%;
+  background: #d9a066;
+  box-shadow: 0 0 12px 2px rgba(217, 160, 102, 0.7);
+}
+
+.cs-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px;
+  border: 1px solid rgba(246, 238, 224, 0.2);
+  border-radius: 100px;
+  background: rgba(246, 238, 224, 0.06);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-family: var(--sans);
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.2em;
+  color: rgba(246, 238, 224, 0.82);
+}
+.cs-chip i {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff4f7d;
+}
+.cs-chip i::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 1px solid #ff4f7d;
+  animation: cs-pulse 2s ease-out infinite;
+}
+
+.cs-screen h1 {
+  margin: clamp(22px, 5vh, 34px) 0 0;
+  font-family: var(--serif);
+  font-size: clamp(64px, 19vw, 132px);
+  font-weight: 400;
+  line-height: 0.82;
+  letter-spacing: -0.06em;
+  color: #f6eee0;
+}
+.cs-screen h1 em {
+  display: inline-block;
+  margin-left: 0.18em;
+  font-style: italic;
+  font-weight: 400;
+  background: linear-gradient(100deg, #ff6b94 0%, #f2b38a 50%, #ff6b94 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation: cs-shimmer 6s ease-in-out infinite;
+}
+
+.cs-lead {
+  max-width: 420px;
+  margin: clamp(22px, 4.5vh, 34px) 0 0;
+  font-family: var(--sans);
+  font-size: clamp(14px, 3.7vw, 16px);
+  line-height: 1.75;
+  color: rgba(246, 238, 224, 0.82);
+}
+
+.cs-divider {
+  width: min(240px, 60%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: clamp(20px, 4vh, 30px) 0 clamp(16px, 3vh, 22px);
+  color: #d9a066;
+}
+.cs-divider span { flex: 1; height: 1px; background: linear-gradient(90deg, transparent, rgba(217, 160, 102, 0.6), transparent); }
+.cs-divider b { font-size: 11px; font-weight: 400; animation: cs-twinkle 3s ease-in-out infinite; }
+
+.cs-note {
+  max-width: 400px;
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: rgba(246, 238, 224, 0.55);
+}
+
+.cs-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: clamp(22px, 4.5vh, 32px);
+  min-height: 46px;
+  padding: 0 22px;
+  border: 1px solid rgba(246, 238, 224, 0.26);
+  border-radius: 100px;
+  color: #f6eee0;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-decoration: none;
+  transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+.cs-link svg { width: 18px; height: 18px; }
+.cs-link:hover, .cs-link:focus-visible { background: rgba(246, 238, 224, 0.12); border-color: rgba(246, 238, 224, 0.5); transform: translateY(-2px); outline: none; }
+
+.cs-footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-family: var(--sans);
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  color: rgba(246, 238, 224, 0.4);
+}
+.cs-footer i { width: 4px; height: 4px; border-radius: 50%; background: #a91940; }
+
+@keyframes cs-rise { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
+@keyframes cs-spin { to { transform: rotate(360deg); } }
+@keyframes cs-pulse { 0% { transform: scale(0.6); opacity: 0.9; } 100% { transform: scale(2.2); opacity: 0; } }
+@keyframes cs-shimmer { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+@keyframes cs-twinkle { 0%, 100% { opacity: 0.45; transform: scale(0.9); } 50% { opacity: 1; transform: scale(1.15); } }
+@keyframes cs-drift-a { to { transform: translate(14vmax, 10vmax) scale(1.1); } }
+@keyframes cs-drift-b { to { transform: translate(-12vmax, -9vmax) scale(1.15); } }
+@keyframes cs-drift-c { to { transform: translate(-10vmax, 8vmax) scale(0.85); } }
+
+@media (max-height: 640px) {
+  .cs-mark { width: 96px; height: 96px; margin-bottom: 16px; }
+  .cs-logo { width: 54px; height: 54px; }
+  .cs-footer { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-frame, .cs-orb, .cs-ring, .cs-chip i::after, .cs-screen h1 em, .cs-divider b { animation: none; }
+}
+
+/* The floating theme toggle would sit on top of the screen; hide it here. */
+body:has(.cs-screen) .theme-toggle { display: none; }

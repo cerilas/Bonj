@@ -483,7 +483,9 @@ export function AdminDashboard({
   initialSelectedOrder,
   initialSelectedMessage,
   initialSelectedCatering,
+  initialMenuComingSoon,
 }: {
+  initialMenuComingSoon: boolean;
   adminId: number;
   adminName: string;
   adminEmail: string;
@@ -518,6 +520,9 @@ export function AdminDashboard({
   const [error, setError] = useState("");
   const [qrOpen, setQrOpen] = useState(false);
   const [qrUrl, setQrUrl] = useState("");
+  const [menuComingSoon, setMenuComingSoon] = useState(initialMenuComingSoon);
+  const [menuStatusSaving, setMenuStatusSaving] = useState(false);
+  const [menuStatusError, setMenuStatusError] = useState("");
   const [posPrintReceipt, setPosPrintReceipt] = useState<PosPrintReceiptData | null>(null);
   const [focusTableId, setFocusTableId] = useState<number | null>(null);
   const [pendingOrderId, setPendingOrderId] = useState<number | null>(null);
@@ -1185,6 +1190,29 @@ export function AdminDashboard({
     router.refresh();
   }
 
+  async function toggleMenuComingSoon() {
+    if (menuStatusSaving) return;
+    const next = !menuComingSoon;
+    setMenuStatusSaving(true);
+    setMenuStatusError("");
+    try {
+      const response = await fetch("/api/admin/menu-status", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ comingSoon: next }),
+      });
+      const result = (await response.json().catch(() => ({}))) as { comingSoon?: boolean; error?: string };
+      if (!response.ok || typeof result.comingSoon !== "boolean") {
+        throw new Error(result.error || "Menü durumu kaydedilemedi.");
+      }
+      setMenuComingSoon(result.comingSoon);
+    } catch (error) {
+      setMenuStatusError(error instanceof Error ? error.message : "Menü durumu kaydedilemedi.");
+    } finally {
+      setMenuStatusSaving(false);
+    }
+  }
+
   async function toggleProduct(product: AdminProduct) {
     const response = await fetch(`/api/admin/products/${product.id}`, {
       method: "PATCH",
@@ -1515,7 +1543,7 @@ export function AdminDashboard({
           <button className={activeView === "notifications" ? "is-current" : ""} type="button" onClick={() => changeAdminView("notifications")}><i>10</i><span>Bildirim Ayarları</span></button>
           <button className={activeView === "hardware" ? "is-current" : ""} type="button" onClick={() => changeAdminView("hardware")}><i>11</i><span>Donanım &amp; Yazıcılar</span></button>
           <button type="button" onClick={() => setQrOpen(true)}><i>12</i><span>QR Menü</span></button>
-          <a href="/menu" target="_blank"><i>13</i><span>Canlı menü <UiIcon name="arrow-up-right" /></span></a>
+          <a href="/menu?onizleme=1" target="_blank"><i>13</i><span>Canlı menü <UiIcon name="arrow-up-right" /></span></a>
           <button className={activeView === "api-docs" ? "is-current" : ""} type="button" onClick={() => changeAdminView("api-docs")}><i>14</i><span>API Dokümantasyonu</span></button>
         </nav>
         <div className="admin-sound-bar">
@@ -1578,6 +1606,32 @@ export function AdminDashboard({
             <span aria-hidden="true"><UiIcon name="plus" /></span> Yeni ürün
           </button>
         </header>
+
+        <section className={`admin-menu-status ${menuComingSoon ? "is-soon" : "is-live"}`} aria-label="QR menü yayın durumu">
+          <div className="admin-menu-status-copy">
+            <span className="admin-menu-status-badge"><i aria-hidden="true" />{menuComingSoon ? "YAKINDA EKRANI AÇIK" : "MENÜ YAYINDA"}</span>
+            <strong>{menuComingSoon ? "Müşteriler “Yakında sizinle” ekranını görüyor." : "QR kod okutulunca canlı menü açılıyor."}</strong>
+            <p>
+              {menuComingSoon
+                ? "Menü hazır olduğunda anahtarı kapatın; QR kodu okutanlar hemen menüyü görür."
+                : "Menü içerikleri hazır değilse anahtarı açın; QR kodu okutanlar şık bir “Yakında” ekranı görür."}
+              {" "}Yönetici olarak <a href="/menu?onizleme=1" target="_blank">gerçek menüyü önizleyebilirsiniz</a>.
+            </p>
+            {menuStatusError && <p className="admin-menu-status-error" role="alert">{menuStatusError}</p>}
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={menuComingSoon}
+            aria-label="QR menüde Yakında ekranını göster"
+            className={`admin-menu-switch ${menuComingSoon ? "is-on" : ""}`}
+            disabled={menuStatusSaving}
+            onClick={() => void toggleMenuComingSoon()}
+          >
+            <i aria-hidden="true" />
+            <span>{menuStatusSaving ? "Kaydediliyor…" : menuComingSoon ? "Yakında: Açık" : "Yakında: Kapalı"}</span>
+          </button>
+        </section>
 
         <div className="admin-stats" aria-label="Menü özeti">
           <div><span>Aktif ürün</span><strong>{productSummary.active.toString().padStart(2, "0")}</strong></div>
@@ -1943,7 +1997,7 @@ export function AdminDashboard({
             >
               Masalar &amp; Kasa
             </button>
-            <Link className="admin-primary-button admin-add-button" href="/menu" target="_blank">
+            <Link className="admin-primary-button admin-add-button" href="/menu?onizleme=1" target="_blank">
               Menüyü aç <span aria-hidden="true"><UiIcon name="arrow-up-right" /></span>
             </Link>
           </div>
