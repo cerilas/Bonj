@@ -5,7 +5,8 @@ export type MenuCategory =
   | "bowl"
   | "kahve"
   | "soguk-kahve"
-  | "ferah";
+  | "ferah"
+  | (string & {});
 
 export type MenuPrepStation = "kitchen" | "counter";
 
@@ -22,6 +23,9 @@ export type MenuItem = {
   priceInKurus?: number | null;
   category: MenuCategory;
   categoryName: string;
+  categoryDescription?: string | null;
+  categoryImageUrl?: string | null;
+  categoryImageAlt?: string | null;
   badge?: string;
   accent: "berry" | "cream" | "coffee" | "citrus" | "avocado";
   prepStation?: MenuPrepStation;

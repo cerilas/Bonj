@@ -1,7 +1,7 @@
 import { and, asc, count, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { categories, categoryImages, menuItems, productImages } from "@/db/schema";
-import { ensureKitchenSchemaReady } from "@/lib/admin-tables";
+import { ensureCatalogSchemaReady } from "@/lib/catalog-schema";
 import type { MenuPrepStation } from "@/lib/menu";
 
 export type AdminProduct = {
@@ -65,7 +65,7 @@ export async function getAdminProducts({
   query?: string;
   status?: "all" | "active" | "passive";
 } = {}): Promise<AdminProductPage> {
-  await ensureKitchenSchemaReady();
+  await ensureCatalogSchemaReady();
   const db = getDb();
   const safePageSize = Math.min(50, Math.max(1, Math.floor(pageSize)));
   const normalizedQuery = query.trim().slice(0, 120);
@@ -173,6 +173,7 @@ export async function getAdminProducts({
 }
 
 export async function getAdminCategories(): Promise<AdminCategory[]> {
+  await ensureCatalogSchemaReady();
   const db = getDb();
   const [rows, productCounts] = await Promise.all([
     db

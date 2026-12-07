@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { MenuItem } from "@/lib/menu";
 import { useCart } from "@/lib/use-cart";
@@ -16,18 +16,48 @@ function price(value: number | null | undefined) {
   }).format(value / 100);
 }
 
+type CategoryMeta = {
+  id: string;
+  label: string;
+  description: string | null;
+  imageUrl: string | null;
+  imageAlt: string | null;
+};
+
 export function MenuExperience({ items }: { items: MenuItem[] }) {
   const { items: cartItems, count, totalInKurus, addItem, setQuantity } = useCart();
-  const categories = useMemo(() => {
-    const unique = new Map<string, string>();
-    items.forEach((item) => unique.set(item.category, item.categoryName));
-    return Array.from(unique, ([id, label]) => ({ id, label }));
+  const categories = useMemo<CategoryMeta[]>(() => {
+    const unique = new Map<string, CategoryMeta>();
+    items.forEach((item) => {
+      if (!unique.has(item.category)) {
+        unique.set(item.category, {
+          id: item.category,
+          label: item.categoryName,
+          description: item.categoryDescription ?? null,
+          imageUrl: item.categoryImageUrl ?? null,
+          imageAlt: item.categoryImageAlt ?? null,
+        });
+      }
+    });
+    return Array.from(unique.values());
   }, [items]);
 
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const effectiveFilter =
+    filter === "all" || categories.some((cat) => cat.id === filter) ? filter : "all";
+
+  useEffect(() => {
+    if (!selectedItem) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelectedItem(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedItem]);
 
   function selectCategory(next: string, buttonEl?: HTMLButtonElement | null) {
     setFilter(next);
@@ -39,20 +69,33 @@ export function MenuExperience({ items }: { items: MenuItem[] }) {
     }
   }
 
+  const activeCategory = useMemo(
+    () =>
+      effectiveFilter === "all"
+        ? null
+        : categories.find((c) => c.id === effectiveFilter) ?? null,
+    [categories, effectiveFilter],
+  );
+
   const visibleItems = useMemo(() => {
     const q = search.trim().toLocaleLowerCase("tr-TR");
     return items.filter((item) => {
-      if (filter !== "all" && item.category !== filter) return false;
+      if (effectiveFilter !== "all" && item.category !== effectiveFilter) return false;
       if (q) {
-        const hay = `${item.name} ${item.description} ${item.categoryName}`.toLocaleLowerCase("tr-TR");
+        const hay = `${item.name} ${item.description} ${item.longDescription ?? ""} ${item.categoryName}`.toLocaleLowerCase("tr-TR");
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [items, filter, search]);
+  }, [items, effectiveFilter, search]);
 
   const qtyOf = (menuItemId?: number) =>
     menuItemId ? cartItems.find((entry) => entry.menuItemId === menuItemId)?.quantity ?? 0 : 0;
+
+  const selectedQty = selectedItem ? qtyOf(selectedItem.id) : 0;
+  const selectedHasDistinctLong =
+    Boolean(selectedItem?.longDescription?.trim()) &&
+    selectedItem?.longDescription?.trim() !== selectedItem?.description?.trim();
 
   return (
     <main className="qr-menu-page">
@@ -98,7 +141,7 @@ export function MenuExperience({ items }: { items: MenuItem[] }) {
 
         <nav className="qr-menu-filters" aria-label="Menü kategorileri">
           <button
-            className={filter === "all" ? "is-active" : ""}
+            className={effectiveFilter === "all" ? "is-active" : ""}
             onClick={(e) => selectCategory("all", e.currentTarget)}
             type="button"
           >
@@ -106,7 +149,7 @@ export function MenuExperience({ items }: { items: MenuItem[] }) {
           </button>
           {categories.map((category) => (
             <button
-              className={filter === category.id ? "is-active" : ""}
+              className={effectiveFilter === category.id ? "is-active" : ""}
               onClick={(e) => selectCategory(category.id, e.currentTarget)}
               type="button"
               key={category.id}
@@ -118,34 +161,61 @@ export function MenuExperience({ items }: { items: MenuItem[] }) {
       </div>
 
       <div className="qr-menu-scroll" ref={scrollRef}>
-        <div className="qr-menu-section-head">
-          <strong>
-            {filter === "all"
-              ? "Tüm Ürünler"
-              : categories.find((c) => c.id === filter)?.label ?? "Menü"}
-          </strong>
-          <span>{visibleItems.length} ürün</span>
-        </div>
+        {activeCategory && (activeCategory.description || activeCategory.imageUrl) ? (
+          <section className="qr-category-banner" aria-label={activeCategory.label}>
+            {activeCategory.imageUrl && (
+              <div className="qr-category-banner-media">
+                <img
+                  src={activeCategory.imageUrl}
+                  alt={activeCategory.imageAlt || activeCategory.label}
+                  loading="lazy"
+                />
+              </div>
+            )}
+            <div className="qr-category-banner-copy">
+              <div>
+                <strong>{activeCategory.label}</strong>
+                {activeCategory.description && <p>{activeCategory.description}</p>}
+              </div>
+              <span>{visibleItems.length} ürün</span>
+            </div>
+          </section>
+        ) : (
+          <div className="qr-menu-section-head">
+            <strong>
+              {effectiveFilter === "all"
+                ? "Tüm Ürünler"
+                : activeCategory?.label ?? "Menü"}
+            </strong>
+            <span>{visibleItems.length} ürün</span>
+          </div>
+        )}
 
         {visibleItems.length === 0 ? (
           <div className="qr-menu-empty">
-            <p>Aradığınız kritere uygun ürün bulunamadı.</p>
-            <button
-              type="button"
-              onClick={() => {
-                setFilter("all");
-                setSearch("");
-              }}
-            >
-              Tüm Menüyü Göster
-            </button>
+            <p>
+              {items.length === 0
+                ? "Menümüz güncelleniyor. Çok yakında tüm lezzetlerimiz burada olacak."
+                : "Aradığınız kritere uygun ürün bulunamadı."}
+            </p>
+            {items.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilter("all");
+                  setSearch("");
+                }}
+              >
+                Tüm Menüyü Göster
+              </button>
+            )}
           </div>
         ) : (
           <section className="qr-product-grid" aria-live="polite">
             {visibleItems.map((item, index) => {
               const qty = qtyOf(item.id);
               return (
-                <article className="qr-product" key={item.slug}>
+                <article className="qr-product" key={item.id ?? item.slug}>
                   <button
                     type="button"
                     className={`qr-product-visual accent-${item.accent}`}
@@ -174,7 +244,7 @@ export function MenuExperience({ items }: { items: MenuItem[] }) {
                         {price(item.priceInKurus) && <strong>{price(item.priceInKurus)}</strong>}
                       </div>
                       <h2>{item.name}</h2>
-                      <p>{item.longDescription || item.description}</p>
+                      <p>{item.description}</p>
                     </button>
 
                     {(item.estimatedCalories != null || item.allergenInfo) && (
@@ -311,7 +381,16 @@ export function MenuExperience({ items }: { items: MenuItem[] }) {
                 )}
               </div>
               <h2>{selectedItem.name}</h2>
-              <p>{selectedItem.longDescription || selectedItem.description}</p>
+              {selectedHasDistinctLong ? (
+                <>
+                  <p className="qr-detail-summary">{selectedItem.description}</p>
+                  <p className="qr-detail-long">{selectedItem.longDescription}</p>
+                </>
+              ) : (
+                <p className="qr-detail-long">
+                  {selectedItem.longDescription || selectedItem.description}
+                </p>
+              )}
               {(selectedItem.estimatedCalories != null || selectedItem.allergenInfo) && (
                 <dl className="qr-detail-specs">
                   {selectedItem.estimatedCalories != null && (
@@ -329,24 +408,53 @@ export function MenuExperience({ items }: { items: MenuItem[] }) {
                 </dl>
               )}
               {selectedItem.id && selectedItem.priceInKurus != null && (
-                <button
-                  type="button"
-                  className="qr-detail-add-btn"
-                  onClick={() => {
-                    addItem({
-                      menuItemId: selectedItem.id as number,
-                      name: selectedItem.name,
-                      priceInKurus: selectedItem.priceInKurus as number,
-                      imageUrl: selectedItem.imageUrl ?? null,
-                      imageAlt: selectedItem.imageAlt ?? selectedItem.name,
-                      accent: selectedItem.accent,
-                    });
-                    setSelectedItem(null);
-                  }}
-                >
-                  <span>Sepete ekle</span>
-                  <strong>{price(selectedItem.priceInKurus)}</strong>
-                </button>
+                selectedQty > 0 ? (
+                  <div className="qr-qty-control" aria-label={`${selectedItem.name} adedi`}>
+                    <button
+                      type="button"
+                      onClick={() => setQuantity(selectedItem.id as number, selectedQty - 1)}
+                      aria-label="Bir azalt"
+                    >
+                      −
+                    </button>
+                    <strong>{selectedQty} adet sepette</strong>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addItem({
+                          menuItemId: selectedItem.id as number,
+                          name: selectedItem.name,
+                          priceInKurus: selectedItem.priceInKurus as number,
+                          imageUrl: selectedItem.imageUrl ?? null,
+                          imageAlt: selectedItem.imageAlt ?? selectedItem.name,
+                          accent: selectedItem.accent,
+                        })
+                      }
+                      aria-label="Bir artır"
+                    >
+                      +
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="qr-detail-add-btn"
+                    onClick={() => {
+                      addItem({
+                        menuItemId: selectedItem.id as number,
+                        name: selectedItem.name,
+                        priceInKurus: selectedItem.priceInKurus as number,
+                        imageUrl: selectedItem.imageUrl ?? null,
+                        imageAlt: selectedItem.imageAlt ?? selectedItem.name,
+                        accent: selectedItem.accent,
+                      });
+                      setSelectedItem(null);
+                    }}
+                  >
+                    <span>Sepete ekle</span>
+                    <strong>{price(selectedItem.priceInKurus)}</strong>
+                  </button>
+                )
               )}
             </div>
           </div>

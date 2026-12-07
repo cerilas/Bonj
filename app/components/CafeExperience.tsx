@@ -63,12 +63,31 @@ export function CafeExperience({
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
   const { items: cartItems, count, totalInKurus, addItem } = useCart();
 
+  const dynamicCategories = useMemo(() => {
+    if (initialMenuItems.length === 0) return categoryLabels;
+    const unique = new Map<string, string>();
+    for (const item of initialMenuItems) {
+      if (!unique.has(item.category)) {
+        unique.set(item.category, item.categoryName);
+      }
+    }
+    return [
+      { id: "all" as const, label: "Hepsi" },
+      ...Array.from(unique, ([id, label]) => ({ id, label })),
+    ];
+  }, [initialMenuItems]);
+
+  const effectiveFilter =
+    filter === "all" || dynamicCategories.some((cat) => cat.id === filter)
+      ? filter
+      : "all";
+
   const filteredItems = useMemo(
     () =>
-      filter === "all"
+      effectiveFilter === "all"
         ? initialMenuItems
-        : initialMenuItems.filter((item) => item.category === filter),
-    [filter, initialMenuItems],
+        : initialMenuItems.filter((item) => item.category === effectiveFilter),
+    [effectiveFilter, initialMenuItems],
   );
 
   const infiniteMenuItems = useMemo(
@@ -376,13 +395,13 @@ export function CafeExperience({
         </div>
 
         <div className="filter-row" data-reveal role="group" aria-label="Menü filtreleri">
-          {categoryLabels.map((category) => (
+          {dynamicCategories.map((category) => (
             <button
               key={category.id}
               type="button"
-              className={filter === category.id ? "is-active" : ""}
+              className={effectiveFilter === category.id ? "is-active" : ""}
               onClick={() => setFilter(category.id)}
-              aria-pressed={filter === category.id}
+              aria-pressed={effectiveFilter === category.id}
             >
               {category.label}
             </button>
@@ -485,7 +504,7 @@ export function CafeExperience({
             <div className="menu-detail-copy">
               <span>{selectedItem.categoryName}</span>
               <h2 id="menu-detail-title">{selectedItem.name}</h2>
-              <p>{selectedItem.longDescription || selectedItem.description}</p>
+              <p style={{ whiteSpace: "pre-line" }}>{selectedItem.longDescription || selectedItem.description}</p>
               <dl>
                 {selectedItem.estimatedCalories != null && (
                   <div><dt>Tahmini enerji</dt><dd>≈ {selectedItem.estimatedCalories} kcal</dd></div>

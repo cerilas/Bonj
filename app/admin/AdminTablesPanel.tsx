@@ -205,7 +205,7 @@ export function AdminTablesPanel({
 
   useEffect(() => {
     void loadSnapshot();
-    fetch("/api/menu")
+    fetch("/api/menu", { cache: "no-store" })
       .then((r) => r.json())
       .then((d: { items?: CatalogItem[] }) => {
         if (Array.isArray(d.items)) setCatalog(d.items);

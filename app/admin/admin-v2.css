@@ -6757,3 +6757,109 @@ html[data-theme="dark"] .admin-menu-switch.is-on { background: #a91940; border-c
   .admin-menu-status { flex-direction: column; align-items: stretch; padding: 18px; }
   .admin-menu-switch { justify-content: center; }
 }
+
+/* Product row actions (edit + delete) & editor footer delete action */
+.admin-list-head,
+.admin-product-row {
+  grid-template-columns: minmax(240px, 2fr) minmax(110px, 0.85fr) 90px 104px 112px;
+}
+
+.admin-field-row-four {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.admin-editor > footer.has-delete-action {
+  justify-content: space-between;
+  align-items: center;
+}
+
+.admin-editor-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.admin-editor-footer-actions > button:first-child {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0 18px;
+  min-height: 44px;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.admin-editor-delete-btn {
+  border: 1px solid rgba(184, 24, 66, 0.34);
+  border-radius: 10px;
+  background: rgba(184, 24, 66, 0.08);
+  color: #a91940;
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.admin-editor-delete-btn:hover:not(:disabled) {
+  background: #a91940;
+  border-color: #a91940;
+  color: #fff;
+}
+
+.admin-editor-delete-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+html[data-theme="dark"] .admin-editor-delete-btn {
+  border-color: rgba(255, 118, 152, 0.42);
+  background: rgba(184, 24, 66, 0.18);
+  color: #ff9bb5;
+}
+
+html[data-theme="dark"] .admin-editor-delete-btn:hover:not(:disabled) {
+  background: #c51d4a;
+  border-color: #c51d4a;
+  color: #fff;
+}
+
+@media (max-width: 1120px) {
+  .admin-list-head,
+  .admin-product-row {
+    grid-template-columns: minmax(220px, 1fr) 104px 112px;
+  }
+  .admin-field-row-four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .admin-product-row {
+    grid-template-columns: minmax(0, 1fr) 86px;
+  }
+  .admin-product-row > .admin-product-actions {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: stretch;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+  }
+  .admin-field-row-four {
+    grid-template-columns: 1fr;
+  }
+  .admin-editor > footer.has-delete-action {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}

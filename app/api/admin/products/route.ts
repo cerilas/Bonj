@@ -1,54 +1,74 @@
-import { max } from "drizzle-orm";
+import { eq, max } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { menuItems } from "@/db/schema";
+import { categories, menuItems } from "@/db/schema";
 import { getCurrentAdmin } from "@/lib/admin-auth";
 import { getAdminProducts } from "@/lib/admin-data";
-import { ensureKitchenSchemaReady } from "@/lib/admin-tables";
+import {
+  buildUniqueProductSlug,
+  ensureCatalogSchemaReady,
+  formatCatalogDbError,
+  isPrimaryKeySequenceError,
+  syncCatalogSequences,
+} from "@/lib/catalog-schema";
 
-function slugify(value: string) {
-  return value
-    .toLocaleLowerCase("tr-TR")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/ı/g, "i")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 90);
+const accents = new Set(["berry", "cream", "coffee", "citrus", "avocado"]);
+
+function parseOptionalInt(
+  raw: unknown,
+  min: number,
+  maxValue: number,
+  errorMessage: string,
+): number | null {
+  if (raw === null || raw === undefined || String(raw).trim() === "") {
+    return null;
+  }
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < min || num > maxValue) {
+    throw new Error(errorMessage);
+  }
+  return num;
 }
 
-function normalizeProduct(body: Record<string, unknown>) {
+function normalizeProductInput(body: Record<string, unknown>) {
   const name = String(body.name ?? "").trim().slice(0, 120);
   const description = String(body.shortDescription ?? "").trim().slice(0, 500);
   const categoryId = Number(body.categoryId);
-  const priceInKurus =
-    body.priceInKurus === null || body.priceInKurus === ""
-      ? null
-      : Number(body.priceInKurus);
-  const estimatedCalories =
-    body.estimatedCalories === null || body.estimatedCalories === ""
-      ? null
-      : Number(body.estimatedCalories);
 
-  if (!name || !description || !Number.isInteger(categoryId)) {
-    throw new Error("Ürün adı, kısa açıklama ve kategori zorunludur.");
+  if (!name) {
+    throw new Error("Ürün adı zorunludur.");
   }
-  if (
-    priceInKurus !== null &&
-    (!Number.isInteger(priceInKurus) || priceInKurus < 0 || priceInKurus > 10_000_000)
-  ) {
-    throw new Error("Fiyat bilgisi geçersiz.");
+  if (!description) {
+    throw new Error("Kısa açıklama zorunludur.");
   }
-  if (
-    estimatedCalories !== null &&
-    (!Number.isInteger(estimatedCalories) || estimatedCalories < 0 || estimatedCalories > 10_000)
-  ) {
-    throw new Error("Kalori bilgisi geçersiz.");
+  if (!Number.isInteger(categoryId) || categoryId <= 0) {
+    throw new Error("Lütfen geçerli bir kategori seçin.");
   }
+
+  const priceInKurus = parseOptionalInt(
+    body.priceInKurus,
+    0,
+    10_000_000,
+    "Fiyat bilgisi geçersiz (0 ile 100.000 ₺ arasında olmalıdır).",
+  );
+  const estimatedCalories = parseOptionalInt(
+    body.estimatedCalories,
+    0,
+    10_000,
+    "Kalori bilgisi 0 ile 10.000 arasında bir tam sayı olmalıdır.",
+  );
+  const explicitSortOrder = parseOptionalInt(
+    body.sortOrder,
+    0,
+    10_000,
+    "Sıralama bilgisi 0 ile 10.000 arasında bir tam sayı olmalıdır.",
+  );
+
+  const rawAccent = String(body.accent ?? "cream");
 
   return {
     categoryId,
-    slug: slugify(String(body.slug ?? "").trim() || name),
+    rawSlugSource: String(body.slug ?? "").trim() || name,
     name,
     description,
     longDescription: String(body.longDescription ?? "").trim().slice(0, 5000) || null,
@@ -57,12 +77,9 @@ function normalizeProduct(body: Record<string, unknown>) {
     imageAlt: String(body.imageAlt ?? "").trim().slice(0, 180) || null,
     priceInKurus,
     badge: String(body.badge ?? "").trim().slice(0, 40) || null,
-    accent: ["berry", "cream", "coffee", "citrus", "avocado"].includes(
-      String(body.accent),
-    )
-      ? String(body.accent)
-      : "cream",
+    accent: accents.has(rawAccent) ? rawAccent : "cream",
     prepStation: body.prepStation === "counter" ? "counter" : "kitchen",
+    explicitSortOrder,
     isFeatured: Boolean(body.isFeatured),
     isActive: body.isActive !== false,
   };
@@ -72,20 +89,26 @@ export async function GET(request: Request) {
   if (!(await getCurrentAdmin())) {
     return NextResponse.json({ error: "Yetkisiz." }, { status: 401 });
   }
-  const url = new URL(request.url);
-  const page = Number(url.searchParams.get("page") ?? 1);
-  const pageSize = Number(url.searchParams.get("pageSize") ?? 10);
-  const query = url.searchParams.get("query") ?? "";
-  const rawStatus = url.searchParams.get("status");
-  const status = rawStatus === "active" || rawStatus === "passive" ? rawStatus : "all";
-  return NextResponse.json(
-    await getAdminProducts({
-      page: Number.isFinite(page) ? page : 1,
-      pageSize: Number.isFinite(pageSize) ? pageSize : 10,
-      query,
-      status,
-    }),
-  );
+  try {
+    const url = new URL(request.url);
+    const page = Number(url.searchParams.get("page") ?? 1);
+    const pageSize = Number(url.searchParams.get("pageSize") ?? 10);
+    const query = url.searchParams.get("query") ?? "";
+    const rawStatus = url.searchParams.get("status");
+    const status = rawStatus === "active" || rawStatus === "passive" ? rawStatus : "all";
+    return NextResponse.json(
+      await getAdminProducts({
+        page: Number.isFinite(page) ? page : 1,
+        pageSize: Number.isFinite(pageSize) ? pageSize : 10,
+        query,
+        status,
+      }),
+    );
+  } catch (error) {
+    console.error("[admin/products GET]", error);
+    const formatted = formatCatalogDbError(error, "Ürünler yüklenemedi.");
+    return NextResponse.json({ error: formatted.message }, { status: formatted.status });
+  }
 }
 
 export async function POST(request: Request) {
@@ -97,23 +120,76 @@ export async function POST(request: Request) {
   }
 
   try {
+    await ensureCatalogSchemaReady();
+
     const body = (await request.json()) as Record<string, unknown>;
-    const values = normalizeProduct(body);
-    await ensureKitchenSchemaReady();
+    const normalized = normalizeProductInput(body);
     const db = getDb();
+
+    const [categoryRow] = await db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(eq(categories.id, normalized.categoryId))
+      .limit(1);
+    if (!categoryRow) {
+      return NextResponse.json(
+        { error: "Seçilen kategori bulunamadı. Lütfen önce bir kategori seçin." },
+        { status: 400 },
+      );
+    }
+
     const [position] = await db
       .select({ value: max(menuItems.sortOrder) })
       .from(menuItems);
+    const sortOrder = normalized.explicitSortOrder ?? (position?.value ?? 0) + 1;
+    const slug = await buildUniqueProductSlug(normalized.rawSlugSource);
 
-    const [created] = await db
-      .insert(menuItems)
-      .values({ ...values, sortOrder: (position?.value ?? 0) + 1 })
-      .returning({ id: menuItems.id });
+    const payload = {
+      categoryId: normalized.categoryId,
+      slug,
+      name: normalized.name,
+      description: normalized.description,
+      longDescription: normalized.longDescription,
+      allergenInfo: normalized.allergenInfo,
+      estimatedCalories: normalized.estimatedCalories,
+      imageAlt: normalized.imageAlt,
+      priceInKurus: normalized.priceInKurus,
+      badge: normalized.badge,
+      accent: normalized.accent,
+      prepStation: normalized.prepStation,
+      sortOrder,
+      isFeatured: normalized.isFeatured,
+      isActive: normalized.isActive,
+      updatedAt: new Date(),
+    };
+
+    let created: { id: number } | undefined;
+    try {
+      [created] = await db
+        .insert(menuItems)
+        .values(payload)
+        .returning({ id: menuItems.id });
+    } catch (insertError) {
+      if (isPrimaryKeySequenceError(insertError)) {
+        await syncCatalogSequences();
+        const retrySlug = await buildUniqueProductSlug(normalized.rawSlugSource);
+        [created] = await db
+          .insert(menuItems)
+          .values({ ...payload, slug: retrySlug })
+          .returning({ id: menuItems.id });
+      } else {
+        throw insertError;
+      }
+    }
+
+    if (!created) {
+      return NextResponse.json({ error: "Ürün oluşturulamadı." }, { status: 500 });
+    }
 
     return NextResponse.json({ ok: true, id: created.id }, { status: 201 });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Ürün kaydedilemedi.";
-    const status = message.includes("unique") ? 409 : 400;
-    return NextResponse.json({ error: message }, { status });
+    console.error("[admin/products POST]", error);
+    const formatted = formatCatalogDbError(error, "Ürün kaydedilemedi.");
+    return NextResponse.json({ error: formatted.message }, { status: formatted.status });
   }
 }

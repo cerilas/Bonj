@@ -41,6 +41,7 @@ type ProductForm = {
   imageAlt: string;
   price: string;
   badge: string;
+  sortOrder: string;
   accent: string;
   prepStation: MenuPrepStation;
   isFeatured: boolean;
@@ -376,7 +377,7 @@ function cateringContactLabel(value: string) {
   return { phone: "Telefon", whatsapp: "WhatsApp", email: "E-posta" }[value] ?? value;
 }
 
-function emptyForm(categoryId?: number): ProductForm {
+function emptyForm(categoryId?: number, sortOrder = 1): ProductForm {
   return {
     categoryId: categoryId ? String(categoryId) : "",
     name: "",
@@ -387,6 +388,7 @@ function emptyForm(categoryId?: number): ProductForm {
     imageAlt: "",
     price: "",
     badge: "",
+    sortOrder: String(sortOrder),
     accent: "cream",
     prepStation: "kitchen",
     isFeatured: false,
@@ -407,6 +409,7 @@ function formFromProduct(product: AdminProduct): ProductForm {
     imageAlt: product.imageAlt,
     price: product.priceInKurus == null ? "" : (product.priceInKurus / 100).toString(),
     badge: product.badge,
+    sortOrder: String(product.sortOrder),
     accent: product.accent,
     prepStation: product.prepStation ?? "kitchen",
     isFeatured: product.isFeatured,
@@ -415,24 +418,150 @@ function formFromProduct(product: AdminProduct): ProductForm {
   };
 }
 
+function parseTurkishPriceToKurus(raw: string): number | null {
+  const cleaned = raw
+    .replace(/₺|tl/gi, "")
+    .replace(/\s+/g, "")
+    .trim();
+  if (!cleaned) return null;
+
+  let normalized = cleaned;
+  if (cleaned.includes(".") && cleaned.includes(",")) {
+    normalized = cleaned.replace(/\./g, "").replace(",", ".");
+  } else if (cleaned.includes(",")) {
+    normalized = cleaned.replace(",", ".");
+  }
+
+  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) {
+    throw new Error("Geçerli bir fiyat girin (örn. 245 veya 245,50).");
+  }
+  const numericPrice = Number(normalized);
+  if (!Number.isFinite(numericPrice) || numericPrice < 0 || numericPrice > 100_000) {
+    throw new Error("Fiyat 0 ile 100.000 ₺ arasında olmalıdır.");
+  }
+  return Math.round(numericPrice * 100);
+}
+
 function payloadFromForm(form: ProductForm) {
-  const numericPrice = form.price.trim() === "" ? null : Number(form.price.replace(",", "."));
+  const categoryId = Number(form.categoryId);
+  if (!Number.isInteger(categoryId) || categoryId <= 0) {
+    throw new Error("Lütfen ürün için bir kategori seçin.");
+  }
+  if (!form.name.trim()) {
+    throw new Error("Ürün adı zorunludur.");
+  }
+  if (!form.shortDescription.trim()) {
+    throw new Error("Kısa açıklama zorunludur.");
+  }
+
+  const priceInKurus = parseTurkishPriceToKurus(form.price);
+
+  let estimatedCalories: number | null = null;
+  if (form.estimatedCalories.trim() !== "") {
+    const cal = Number(form.estimatedCalories.trim());
+    if (!Number.isInteger(cal) || cal < 0 || cal > 10_000) {
+      throw new Error("Kalori bilgisi 0 ile 10.000 arasında bir tam sayı olmalıdır.");
+    }
+    estimatedCalories = cal;
+  }
+
+  let sortOrder: number | null = null;
+  if (form.sortOrder.trim() !== "") {
+    const ord = Number(form.sortOrder.trim());
+    if (!Number.isInteger(ord) || ord < 0 || ord > 10_000) {
+      throw new Error("Menü sırası 0 ile 10.000 arasında bir tam sayı olmalıdır.");
+    }
+    sortOrder = ord;
+  }
+
   return {
-    categoryId: Number(form.categoryId),
-    name: form.name,
-    shortDescription: form.shortDescription,
+    categoryId,
+    name: form.name.trim(),
+    shortDescription: form.shortDescription.trim(),
     longDescription: form.longDescription,
     allergenInfo: form.allergenInfo,
-    estimatedCalories:
-      form.estimatedCalories.trim() === "" ? null : Number(form.estimatedCalories),
+    estimatedCalories,
     imageAlt: form.imageAlt,
-    priceInKurus: numericPrice == null ? null : Math.round(numericPrice * 100),
+    priceInKurus,
     badge: form.badge,
+    sortOrder,
     accent: form.accent,
     prepStation: form.prepStation,
     isFeatured: form.isFeatured,
     isActive: form.isActive,
   };
+}
+
+async function readSafeJson<T>(response: Response): Promise<T & { error?: string }> {
+  if (response.status === 413) {
+    return {
+      error: "Görsel boyutu çok büyük. Lütfen daha küçük bir görsel seçin.",
+    } as T & { error?: string };
+  }
+  const raw = await response.text().catch(() => "");
+  if (!raw) return {} as T & { error?: string };
+  try {
+    return JSON.parse(raw) as T & { error?: string };
+  } catch {
+    return {
+      error: response.ok ? undefined : "Sunucudan beklenmeyen bir yanıt alındı.",
+    } as T & { error?: string };
+  }
+}
+
+async function prepareImageForUpload(file: File): Promise<File> {
+  const passthroughTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+  if (file.size <= 1_800_000 && passthroughTypes.has(file.type)) {
+    return file;
+  }
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return file;
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const element = new window.Image();
+      element.onload = () => resolve(element);
+      element.onerror = () => reject(new Error("Görsel okunamadı."));
+      element.src = objectUrl;
+    });
+
+    const maxDim = 1800;
+    const width = img.naturalWidth || img.width;
+    const height = img.naturalHeight || img.height;
+    if (!width || !height) return file;
+
+    const scale = Math.min(1, maxDim / Math.max(width, height));
+    const targetW = Math.max(1, Math.round(width * scale));
+    const targetH = Math.max(1, Math.round(height * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    const outputType = "image/webp";
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, outputType, 0.86),
+    );
+    const finalBlob =
+      blob ??
+      (await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/jpeg", 0.86),
+      ));
+
+    if (!finalBlob) return file;
+    const ext = finalBlob.type === "image/webp" ? "webp" : "jpg";
+    const baseName = (file.name || "gorsel").replace(/\.[^.]+$/, "");
+    return new File([finalBlob], `${baseName}.${ext}`, { type: finalBlob.type });
+  } catch {
+    return file;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 function emptyCategoryForm(sortOrder: number): CategoryForm {
@@ -518,6 +647,8 @@ export function AdminDashboard({
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [productNotice, setProductNotice] = useState("");
+  const [productLoadError, setProductLoadError] = useState("");
   const [qrOpen, setQrOpen] = useState(false);
   const [qrUrl, setQrUrl] = useState("");
   const [menuComingSoon, setMenuComingSoon] = useState(initialMenuComingSoon);
@@ -628,6 +759,7 @@ export function AdminDashboard({
     });
 
     try {
+      setProductLoadError("");
       const response = await fetch(`/api/admin/products?${params}`, {
         cache: "no-store",
         signal: controller.signal,
@@ -636,14 +768,19 @@ export function AdminDashboard({
         router.refresh();
         return;
       }
-      const data = (await response.json()) as AdminProductPage;
+      const data = await readSafeJson<AdminProductPage>(response);
+      if (!response.ok || !Array.isArray(data.products)) {
+        throw new Error(data.error || "Ürünler yüklenemedi.");
+      }
       setProducts(data.products);
       setProductPagination(data.pagination);
       setProductSummary(data.summary);
       if (data.pagination.page !== productPage) setProductPage(data.pagination.page);
     } catch (requestError) {
       if (!(requestError instanceof DOMException && requestError.name === "AbortError")) {
-        setProducts([]);
+        setProductLoadError(
+          requestError instanceof Error ? requestError.message : "Ürünler yüklenemedi.",
+        );
       }
     } finally {
       if (productRequest.current === controller) setProductsLoading(false);
@@ -1076,12 +1213,31 @@ export function AdminDashboard({
   }, [activeView, loadCatering]);
 
   useEffect(() => {
-    if (!selectedMessage && !selectedOrder && !selectedCatering && !confirmation) return;
+    if (
+      !selectedMessage &&
+      !selectedOrder &&
+      !selectedCatering &&
+      !confirmation &&
+      !editorOpen &&
+      !categoryEditorOpen
+    ) {
+      return;
+    }
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        if (confirmation && !confirming) {
-          setConfirmation(null);
-          setConfirmationError("");
+        if (confirmation) {
+          if (!confirming) {
+            setConfirmation(null);
+            setConfirmationError("");
+          }
+          return;
+        }
+        if (editorOpen && !saving) {
+          setEditorOpen(false);
+          return;
+        }
+        if (categoryEditorOpen && !categorySaving) {
+          setCategoryEditorOpen(false);
           return;
         }
         setSelectedMessage(null);
@@ -1095,7 +1251,17 @@ export function AdminDashboard({
       document.body.style.overflow = "";
       window.removeEventListener("keydown", closeOnEscape);
     };
-  }, [selectedMessage, selectedOrder, selectedCatering, confirmation, confirming]);
+  }, [
+    selectedMessage,
+    selectedOrder,
+    selectedCatering,
+    confirmation,
+    confirming,
+    editorOpen,
+    saving,
+    categoryEditorOpen,
+    categorySaving,
+  ]);
 
   function requestConfirmation(options: AdminConfirmation) {
     setConfirmationError("");
@@ -1130,18 +1296,34 @@ export function AdminDashboard({
       router.refresh();
       return;
     }
-    const data = (await response.json()) as { categories: AdminCategory[] };
-    setCategories(data.categories);
+    const data = await readSafeJson<{ categories?: AdminCategory[] }>(response);
+    if (response.ok && Array.isArray(data.categories)) {
+      setCategories(data.categories);
+    }
   }
 
   function openNewProduct() {
-    setForm(emptyForm(categories.find((category) => category.isActive)?.id ?? categories[0]?.id));
+    setProductNotice("");
+    if (categories.length === 0) {
+      setCategoryNotice("Ürün eklemeden önce lütfen bir kategori oluşturun.");
+      changeAdminView("categories");
+      openNewCategory();
+      return;
+    }
+    const nextOrder = Math.max(0, productSummary.total, ...products.map((p) => p.sortOrder)) + 1;
+    setForm(
+      emptyForm(
+        categories.find((category) => category.isActive)?.id ?? categories[0]?.id,
+        nextOrder,
+      ),
+    );
     setImageFile(null);
     setError("");
     setEditorOpen(true);
   }
 
   function openProduct(product: AdminProduct) {
+    setProductNotice("");
     setForm(formFromProduct(product));
     setImageFile(null);
     setError("");
@@ -1150,44 +1332,60 @@ export function AdminDashboard({
 
   async function saveProduct(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving) return;
     setSaving(true);
     setError("");
 
-    const response = await fetch(
-      form.id ? `/api/admin/products/${form.id}` : "/api/admin/products",
-      {
-        method: form.id ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payloadFromForm(form)),
-      },
-    );
-    const result = (await response.json()) as { id?: number; error?: string };
-    if (!response.ok) {
-      setError(result.error ?? "Ürün kaydedilemedi.");
-      setSaving(false);
-      return;
-    }
-
-    const productId = form.id ?? result.id;
-    if (imageFile && productId) {
-      const imageData = new FormData();
-      imageData.append("image", imageFile);
-      const imageResponse = await fetch(`/api/admin/products/${productId}/image`, {
-        method: "POST",
-        body: imageData,
-      });
-      const imageResult = (await imageResponse.json()) as { error?: string };
-      if (!imageResponse.ok) {
-        setError(imageResult.error ?? "Görsel yüklenemedi.");
-        setSaving(false);
+    try {
+      const payload = payloadFromForm(form);
+      const response = await fetch(
+        form.id ? `/api/admin/products/${form.id}` : "/api/admin/products",
+        {
+          method: form.id ? "PATCH" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+      );
+      const result = await readSafeJson<{ id?: number }>(response);
+      if (!response.ok) {
+        setError(result.error ?? "Ürün kaydedilemedi.");
         return;
       }
-    }
 
-    await refreshProducts();
-    setSaving(false);
-    setEditorOpen(false);
-    router.refresh();
+      const productId = form.id ?? result.id;
+      if (productId && !form.id) {
+        setForm((current) => ({ ...current, id: productId }));
+      }
+
+      if (imageFile && productId) {
+        const preparedFile = await prepareImageForUpload(imageFile);
+        const imageData = new FormData();
+        imageData.append("image", preparedFile);
+        const imageResponse = await fetch(`/api/admin/products/${productId}/image`, {
+          method: "POST",
+          body: imageData,
+        });
+        const imageResult = await readSafeJson<{ ok?: boolean }>(imageResponse);
+        if (!imageResponse.ok) {
+          await Promise.all([refreshProducts(), refreshCategories()]);
+          setError(
+            imageResult.error ??
+              "Ürün kaydedildi ancak görseli yüklenemedi. Görseli değiştirip tekrar kaydedebilirsiniz.",
+          );
+          return;
+        }
+      }
+
+      await Promise.all([refreshProducts(), refreshCategories()]);
+      setEditorOpen(false);
+      setImageFile(null);
+      setProductNotice("Ürün kaydedildi.");
+      router.refresh();
+    } catch (saveErr) {
+      setError(saveErr instanceof Error ? saveErr.message : "Ürün kaydedilemedi.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function toggleMenuComingSoon() {
@@ -1214,15 +1412,50 @@ export function AdminDashboard({
   }
 
   async function toggleProduct(product: AdminProduct) {
-    const response = await fetch(`/api/admin/products/${product.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...payloadFromForm(formFromProduct(product)),
-        isActive: !product.isActive,
-      }),
+    setProductNotice("");
+    try {
+      const response = await fetch(`/api/admin/products/${product.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...payloadFromForm(formFromProduct(product)),
+          isActive: !product.isActive,
+        }),
+      });
+      const result = await readSafeJson<{ ok?: boolean }>(response);
+      if (!response.ok) {
+        setProductNotice(result.error ?? "Ürün durumu değiştirilemedi.");
+        return;
+      }
+      await refreshProducts();
+      router.refresh();
+    } catch {
+      setProductNotice("Ürün durumu değiştirilemedi.");
+    }
+  }
+
+  function removeProduct(target: { id: number; name: string }, closeEditor = false) {
+    setProductNotice("");
+    requestConfirmation({
+      title: `“${target.name}” silinsin mi?`,
+      description:
+        "Ürün ve ürün görseli kalıcı olarak silinecek. Geçmiş siparişlerdeki ürün kayıtları korunur.",
+      confirmLabel: "Ürünü sil",
+      action: async () => {
+        const response = await fetch(`/api/admin/products/${target.id}`, {
+          method: "DELETE",
+        });
+        const result = await readSafeJson<{ ok?: boolean }>(response);
+        if (!response.ok) throw new Error(result.error ?? "Ürün silinemedi.");
+        if (closeEditor) {
+          setEditorOpen(false);
+          setImageFile(null);
+        }
+        await Promise.all([refreshProducts(), refreshCategories()]);
+        setProductNotice("Ürün silindi.");
+        router.refresh();
+      },
     });
-    if (response.ok) await refreshProducts();
   }
 
   function removeImage() {
@@ -1236,9 +1469,11 @@ export function AdminDashboard({
         const response = await fetch(`/api/admin/products/${productId}/image`, {
           method: "DELETE",
         });
-        if (!response.ok) throw new Error("Ürün görseli kaldırılamadı.");
+        const result = await readSafeJson<{ ok?: boolean }>(response);
+        if (!response.ok) throw new Error(result.error ?? "Ürün görseli kaldırılamadı.");
         setForm((current) => ({ ...current, imageUrl: null }));
         await refreshProducts();
+        router.refresh();
       },
     });
   }
@@ -1260,72 +1495,107 @@ export function AdminDashboard({
 
   async function saveCategory(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (categorySaving) return;
     setCategorySaving(true);
     setCategoryError("");
 
-    const response = await fetch(
-      categoryForm.id
-        ? `/api/admin/categories/${categoryForm.id}`
-        : "/api/admin/categories",
-      {
-        method: categoryForm.id ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payloadFromCategoryForm(categoryForm)),
-      },
-    );
-    const result = (await response.json()) as { id?: number; error?: string };
-    if (!response.ok) {
-      setCategoryError(result.error ?? "Kategori kaydedilemedi.");
-      setCategorySaving(false);
-      return;
-    }
+    try {
+      if (!categoryForm.name.trim()) {
+        throw new Error("Kategori adı zorunludur.");
+      }
+      const parsedOrder = Number(categoryForm.sortOrder.trim());
+      if (
+        categoryForm.sortOrder.trim() === "" ||
+        !Number.isInteger(parsedOrder) ||
+        parsedOrder < 0 ||
+        parsedOrder > 10_000
+      ) {
+        throw new Error("Menü sırası 0 ile 10.000 arasında bir tam sayı olmalıdır.");
+      }
 
-    const categoryId = categoryForm.id ?? result.id;
-    if (categoryImageFile && categoryId) {
-      const imageData = new FormData();
-      imageData.append("image", categoryImageFile);
-      const imageResponse = await fetch(`/api/admin/categories/${categoryId}/image`, {
-        method: "POST",
-        body: imageData,
-      });
-      const imageResult = (await imageResponse.json()) as { error?: string };
-      if (!imageResponse.ok) {
-        setCategoryError(imageResult.error ?? "Kategori görseli yüklenemedi.");
-        setCategorySaving(false);
+      const response = await fetch(
+        categoryForm.id
+          ? `/api/admin/categories/${categoryForm.id}`
+          : "/api/admin/categories",
+        {
+          method: categoryForm.id ? "PATCH" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...payloadFromCategoryForm(categoryForm),
+            name: categoryForm.name.trim(),
+            sortOrder: parsedOrder,
+          }),
+        },
+      );
+      const result = await readSafeJson<{ id?: number }>(response);
+      if (!response.ok) {
+        setCategoryError(result.error ?? "Kategori kaydedilemedi.");
         return;
       }
-    }
 
-    await Promise.all([refreshCategories(), refreshProducts()]);
-    setCategorySaving(false);
-    setCategoryEditorOpen(false);
-    setCategoryNotice("Kategori kaydedildi.");
-    router.refresh();
+      const categoryId = categoryForm.id ?? result.id;
+      if (categoryId && !categoryForm.id) {
+        setCategoryForm((current) => ({ ...current, id: categoryId }));
+      }
+
+      if (categoryImageFile && categoryId) {
+        const preparedFile = await prepareImageForUpload(categoryImageFile);
+        const imageData = new FormData();
+        imageData.append("image", preparedFile);
+        const imageResponse = await fetch(`/api/admin/categories/${categoryId}/image`, {
+          method: "POST",
+          body: imageData,
+        });
+        const imageResult = await readSafeJson<{ ok?: boolean }>(imageResponse);
+        if (!imageResponse.ok) {
+          await refreshCategories();
+          setCategoryError(
+            imageResult.error ??
+              "Kategori kaydedildi ancak görseli yüklenemedi. Görseli değiştirip tekrar kaydedebilirsiniz.",
+          );
+          return;
+        }
+      }
+
+      await Promise.all([refreshCategories(), refreshProducts()]);
+      setCategoryEditorOpen(false);
+      setCategoryImageFile(null);
+      setCategoryNotice("Kategori kaydedildi.");
+      router.refresh();
+    } catch (saveErr) {
+      setCategoryError(saveErr instanceof Error ? saveErr.message : "Kategori kaydedilemedi.");
+    } finally {
+      setCategorySaving(false);
+    }
   }
 
   async function toggleCategory(category: AdminCategory) {
     setCategoryNotice("");
-    const response = await fetch(`/api/admin/categories/${category.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: category.name,
-        description: category.description,
-        imageAlt: category.imageAlt,
-        sortOrder: category.sortOrder,
-        isActive: !category.isActive,
-      }),
-    });
-    const result = (await response.json()) as { error?: string };
-    if (!response.ok) {
-      setCategoryNotice(result.error ?? "Kategori durumu değiştirilemedi.");
-      return;
+    try {
+      const response = await fetch(`/api/admin/categories/${category.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: category.name,
+          description: category.description,
+          imageAlt: category.imageAlt,
+          sortOrder: category.sortOrder,
+          isActive: !category.isActive,
+        }),
+      });
+      const result = await readSafeJson<{ ok?: boolean }>(response);
+      if (!response.ok) {
+        setCategoryNotice(result.error ?? "Kategori durumu değiştirilemedi.");
+        return;
+      }
+      await Promise.all([refreshCategories(), refreshProducts()]);
+      router.refresh();
+    } catch {
+      setCategoryNotice("Kategori durumu değiştirilemedi.");
     }
-    await refreshCategories();
-    router.refresh();
   }
 
-  function removeCategory(category: AdminCategory) {
+  function removeCategory(category: { id: number; name: string }, closeEditor = false) {
     setCategoryNotice("");
     requestConfirmation({
       title: `“${category.name}” silinsin mi?`,
@@ -1335,8 +1605,12 @@ export function AdminDashboard({
         const response = await fetch(`/api/admin/categories/${category.id}`, {
           method: "DELETE",
         });
-        const result = (await response.json()) as { error?: string };
+        const result = await readSafeJson<{ ok?: boolean }>(response);
         if (!response.ok) throw new Error(result.error ?? "Kategori silinemedi.");
+        if (closeEditor) {
+          setCategoryEditorOpen(false);
+          setCategoryImageFile(null);
+        }
         await refreshCategories();
         setCategoryNotice("Kategori silindi.");
         router.refresh();
@@ -1355,9 +1629,11 @@ export function AdminDashboard({
         const response = await fetch(`/api/admin/categories/${categoryId}/image`, {
           method: "DELETE",
         });
-        if (!response.ok) throw new Error("Kategori görseli kaldırılamadı.");
+        const result = await readSafeJson<{ ok?: boolean }>(response);
+        if (!response.ok) throw new Error(result.error ?? "Kategori görseli kaldırılamadı.");
         setCategoryForm((current) => ({ ...current, imageUrl: null }));
         await refreshCategories();
+        router.refresh();
       },
     });
   }
@@ -1639,6 +1915,20 @@ export function AdminDashboard({
           <div><span>Kategori</span><strong>{activeCategoryCount.toString().padStart(2, "0")}</strong></div>
         </div>
 
+        {productNotice && (
+          <div className="admin-category-notice" role="status">
+            <span>{productNotice}</span>
+            <button type="button" onClick={() => setProductNotice("")} aria-label="Bildirimi kapat"><UiIcon name="close" /></button>
+          </div>
+        )}
+
+        {productLoadError && (
+          <div className="admin-load-error" role="alert">
+            <span><strong>Ürünler yenilenemedi.</strong>{productLoadError}</span>
+            <button type="button" onClick={() => void loadProducts()}>Tekrar dene <i aria-hidden="true"><UiIcon name="refresh" /></i></button>
+          </div>
+        )}
+
         <div className="admin-toolbar">
           <label className="admin-search">
             <span aria-hidden="true"><UiIcon name="search" /></span>
@@ -1699,9 +1989,19 @@ export function AdminDashboard({
                 aria-label={`${product.name} ürününü ${product.isActive ? "pasife" : "aktife"} al`}
                 aria-pressed={product.isActive}
               ><i /><span>{product.isActive ? "Aktif" : "Pasif"}</span></button>
-              <button className="admin-edit-button" type="button" onClick={() => openProduct(product)}>
-                Düzenle <span aria-hidden="true"><UiIcon name="arrow-up-right" /></span>
-              </button>
+              <div className="admin-category-actions admin-product-actions">
+                <button className="admin-edit-button" type="button" onClick={() => openProduct(product)}>
+                  Düzenle <span aria-hidden="true"><UiIcon name="arrow-up-right" /></span>
+                </button>
+                <button
+                  className="is-danger"
+                  type="button"
+                  onClick={() => removeProduct(product)}
+                  aria-label={`${product.name} ürününü sil`}
+                >
+                  <UiIcon name="close" />
+                </button>
+              </div>
             </article>
           ))}
           {products.length === 0 && !productsLoading && (
@@ -2485,15 +2785,24 @@ export function AdminDashboard({
                   {(previewUrl || form.imageUrl) ? (
                     <img src={previewUrl || form.imageUrl || ""} alt="Ürün önizlemesi" />
                   ) : (
-                    <div><strong><UiIcon name="plus" /></strong><span>Ürün görseli</span><small>JPG, PNG veya WebP · Maks. 5 MB</small></div>
+                    <div><strong><UiIcon name="plus" /></strong><span>Ürün görseli</span><small>JPG, PNG veya WebP · Otomatik optimize edilir</small></div>
                   )}
                   <input
                     type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    onChange={(event) => setImageFile(event.target.files?.[0] ?? null)}
+                    accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/*"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0] ?? null;
+                      if (file) setImageFile(file);
+                      event.target.value = "";
+                    }}
                     aria-label="Ürün görseli seç"
                   />
                 </div>
+                {previewUrl && (
+                  <button className="admin-remove-image" type="button" onClick={() => setImageFile(null)}>
+                    Seçilen görseli iptal et
+                  </button>
+                )}
                 {form.imageUrl && !previewUrl && (
                   <button className="admin-remove-image" type="button" onClick={removeImage}>Görseli kaldır</button>
                 )}
@@ -2514,10 +2823,11 @@ export function AdminDashboard({
                 <label>Kısa açıklama *<textarea required rows={2} maxLength={500} value={form.shortDescription} onChange={(e) => setForm({ ...form, shortDescription: e.target.value })} /></label>
                 <label>Uzun açıklama<textarea rows={4} maxLength={5000} value={form.longDescription} onChange={(e) => setForm({ ...form, longDescription: e.target.value })} /></label>
                 <label>Alerjen bilgisi<textarea rows={2} maxLength={1000} value={form.allergenInfo} onChange={(e) => setForm({ ...form, allergenInfo: e.target.value })} placeholder="Gluten, süt ürünü, yumurta…" /></label>
-                <div className="admin-field-row admin-field-row-three">
+                <div className="admin-field-row admin-field-row-four">
                   <label>Fiyat (₺)<input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} placeholder="245" /></label>
                   <label>Tahmini kalori<input type="number" min="0" max="10000" value={form.estimatedCalories} onChange={(e) => setForm({ ...form, estimatedCalories: e.target.value })} placeholder="≈ kcal" /></label>
                   <label>Etiket<input maxLength={40} value={form.badge} onChange={(e) => setForm({ ...form, badge: e.target.value })} placeholder="Yeni" /></label>
+                  <label>Menü sırası<input type="number" min="0" max="10000" value={form.sortOrder} onChange={(e) => setForm({ ...form, sortOrder: e.target.value })} placeholder="1" /></label>
                 </div>
                 <div className="admin-station-picker" role="group" aria-label="Hazırlama Alanı">
                   <span>Hazırlama Alanı *</span>
@@ -2559,7 +2869,24 @@ export function AdminDashboard({
             </div>
 
             {error && <div className="admin-form-error" role="alert">{error}</div>}
-            <footer><button type="button" onClick={() => setEditorOpen(false)}>Vazgeç</button><button className="admin-primary-button" type="submit" disabled={saving}>{saving ? "Kaydediliyor…" : "Ürünü kaydet"}<span><UiIcon name="arrow-up-right" /></span></button></footer>
+            <footer className={form.id ? "has-delete-action" : ""}>
+              {form.id && (
+                <button
+                  type="button"
+                  className="admin-editor-delete-btn"
+                  disabled={saving}
+                  onClick={() => removeProduct({ id: form.id as number, name: form.name || "Bu ürün" }, true)}
+                >
+                  Ürünü sil
+                </button>
+              )}
+              <div className="admin-editor-footer-actions">
+                <button type="button" onClick={() => setEditorOpen(false)}>Vazgeç</button>
+                <button className="admin-primary-button" type="submit" disabled={saving}>
+                  {saving ? "Kaydediliyor…" : "Ürünü kaydet"}<span><UiIcon name="arrow-up-right" /></span>
+                </button>
+              </div>
+            </footer>
           </form>
         </div>
       )}
@@ -2578,15 +2905,24 @@ export function AdminDashboard({
                   {(categoryPreviewUrl || categoryForm.imageUrl) ? (
                     <img src={categoryPreviewUrl || categoryForm.imageUrl || ""} alt="Kategori önizlemesi" />
                   ) : (
-                    <div><strong><UiIcon name="plus" /></strong><span>Kategori görseli</span><small>JPG, PNG veya WebP · Maks. 5 MB</small></div>
+                    <div><strong><UiIcon name="plus" /></strong><span>Kategori görseli</span><small>JPG, PNG veya WebP · Otomatik optimize edilir</small></div>
                   )}
                   <input
                     type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    onChange={(event) => setCategoryImageFile(event.target.files?.[0] ?? null)}
+                    accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/*"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0] ?? null;
+                      if (file) setCategoryImageFile(file);
+                      event.target.value = "";
+                    }}
                     aria-label="Kategori görseli seç"
                   />
                 </div>
+                {categoryPreviewUrl && (
+                  <button className="admin-remove-image" type="button" onClick={() => setCategoryImageFile(null)}>
+                    Seçilen görseli iptal et
+                  </button>
+                )}
                 {categoryForm.imageUrl && !categoryPreviewUrl && (
                   <button className="admin-remove-image" type="button" onClick={removeCategoryImage}>Görseli kaldır</button>
                 )}
@@ -2607,7 +2943,29 @@ export function AdminDashboard({
             </div>
 
             {categoryError && <div className="admin-form-error" role="alert">{categoryError}</div>}
-            <footer><button type="button" onClick={() => setCategoryEditorOpen(false)}>Vazgeç</button><button className="admin-primary-button" type="submit" disabled={categorySaving}>{categorySaving ? "Kaydediliyor…" : "Kategoriyi kaydet"}<span><UiIcon name="arrow-up-right" /></span></button></footer>
+            <footer className={categoryForm.id ? "has-delete-action" : ""}>
+              {categoryForm.id && (
+                <button
+                  type="button"
+                  className="admin-editor-delete-btn"
+                  disabled={categorySaving}
+                  onClick={() =>
+                    removeCategory(
+                      { id: categoryForm.id as number, name: categoryForm.name || "Bu kategori" },
+                      true,
+                    )
+                  }
+                >
+                  Kategoriyi sil
+                </button>
+              )}
+              <div className="admin-editor-footer-actions">
+                <button type="button" onClick={() => setCategoryEditorOpen(false)}>Vazgeç</button>
+                <button className="admin-primary-button" type="submit" disabled={categorySaving}>
+                  {categorySaving ? "Kaydediliyor…" : "Kategoriyi kaydet"}<span><UiIcon name="arrow-up-right" /></span>
+                </button>
+              </div>
+            </footer>
           </form>
         </div>
       )}
