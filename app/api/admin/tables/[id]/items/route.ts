@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { cafeTables, menuItems, tableSessionItems, tableSessions } from "@/db/schema";
@@ -92,7 +92,7 @@ export async function POST(
     session = createdSession;
   }
 
-  // Merge quantity if identical menuItemId & no note & pos source
+  // Merge quantity if identical menuItemId & no note & pos source & not already fully paid
   if (resolvedMenuItemId && !note) {
     const [existingItem] = await db
       .select()
@@ -103,6 +103,7 @@ export async function POST(
           eq(tableSessionItems.menuItemId, resolvedMenuItemId),
           eq(tableSessionItems.source, "pos"),
           isNull(tableSessionItems.note),
+          sql`${tableSessionItems.paidQuantity} < ${tableSessionItems.quantity}`,
         ),
       )
       .limit(1);

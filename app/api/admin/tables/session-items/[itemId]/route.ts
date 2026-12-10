@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { tableSessionItems, tableSessions } from "@/db/schema";
+import { ensureKitchenSchemaReady } from "@/lib/admin-tables";
 import { getTableOperator, logTableActivity, staffRoleLabel } from "@/lib/staff-auth";
 
 export async function PATCH(
@@ -24,12 +25,14 @@ export async function PATCH(
     note?: string;
   };
 
+  await ensureKitchenSchemaReady();
   const db = getDb();
   const [existing] = await db
     .select({
       id: tableSessionItems.id,
       sessionId: tableSessionItems.sessionId,
       productName: tableSessionItems.productName,
+      paidQuantity: tableSessionItems.paidQuantity,
       kitchenSentQuantity: tableSessionItems.kitchenSentQuantity,
       tableId: tableSessions.tableId,
     })
@@ -44,6 +47,17 @@ export async function PATCH(
 
   if (body.quantity !== undefined) {
     const qty = Math.round(Number(body.quantity));
+    const paidQty = Math.max(0, existing.paidQuantity ?? 0);
+
+    if (paidQty > 0 && qty < paidQty) {
+      return NextResponse.json(
+        {
+          error: `Bu ürünün ${paidQty} adedi tahsil edildiği için adet ${paidQty} altına düşürülemez.`,
+        },
+        { status: 400 },
+      );
+    }
+
     if (qty <= 0) {
       await db.delete(tableSessionItems).where(eq(tableSessionItems.id, id));
       await logTableActivity({
@@ -99,12 +113,14 @@ export async function DELETE(
     return NextResponse.json({ error: "Ürün bulunamadı." }, { status: 404 });
   }
 
+  await ensureKitchenSchemaReady();
   const db = getDb();
   const [existing] = await db
     .select({
       id: tableSessionItems.id,
       sessionId: tableSessionItems.sessionId,
       productName: tableSessionItems.productName,
+      paidQuantity: tableSessionItems.paidQuantity,
       kitchenSentQuantity: tableSessionItems.kitchenSentQuantity,
       tableId: tableSessions.tableId,
     })
@@ -114,6 +130,16 @@ export async function DELETE(
     .limit(1);
 
   if (existing) {
+    const paidQty = Math.max(0, existing.paidQuantity ?? 0);
+    if (paidQty > 0) {
+      return NextResponse.json(
+        {
+          error: `Bu ürünün ${paidQty} adedi tahsil edildiği için kalem silinemez.`,
+        },
+        { status: 400 },
+      );
+    }
+
     await db.delete(tableSessionItems).where(eq(tableSessionItems.id, id));
     await logTableActivity({
       tableId: existing.tableId,

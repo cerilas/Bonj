@@ -148,6 +148,7 @@ export async function logTableActivity({
     | "remove_item"
     | "move"
     | "close"
+    | "partial_pay"
     | "update_meta"
     | "kitchen_send";
   summary: string;

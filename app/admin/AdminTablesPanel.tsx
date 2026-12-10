@@ -5,6 +5,8 @@ import type {
   AdminCafeTable,
   AdminClosedTableSession,
   AdminTableKitchenTicket,
+  AdminTableSessionItem,
+  AdminTableSessionPayment,
   AdminTablesSnapshot,
 } from "@/lib/admin-tables";
 import type { MenuPrepStation } from "@/lib/menu";
@@ -174,6 +176,11 @@ export function AdminTablesPanel({
   const [moveTargetId, setMoveTargetId] = useState("");
 
   // Close & payment
+  const [settlementMode, setSettlementMode] = useState<"full" | "items" | "amount">("full");
+  const [selectedPayQuantities, setSelectedPayQuantities] = useState<Record<number, number>>({});
+  const [partialAmountTl, setPartialAmountTl] = useState("");
+  const [partialSplitLabel, setPartialSplitLabel] = useState("");
+  const [showPaymentsList, setShowPaymentsList] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "card" | "split" | "free">("cash");
   const [discountTl, setDiscountTl] = useState("");
   const [cashTenderedTl, setCashTenderedTl] = useState("");
@@ -284,6 +291,11 @@ export function AdminTablesPanel({
     setDiscountTl("");
     setSplitCashTl("");
     setSplitCardTl("");
+    setSettlementMode("full");
+    setSelectedPayQuantities({});
+    setPartialAmountTl("");
+    setPartialSplitLabel("");
+    setShowPaymentsList(false);
   }, [selectedTable?.id, selectedTable?.activeSession?.id]);
 
   function handleSelectTable(table: AdminCafeTable) {
@@ -697,12 +709,17 @@ export function AdminTablesPanel({
   async function handleUpdateItemQty(itemId: number, nextQty: number) {
     if (busy) return;
     setBusy(true);
+    setError("");
     try {
-      await fetch(`/api/admin/tables/session-items/${itemId}`, {
+      const res = await fetch(`/api/admin/tables/session-items/${itemId}`, {
         method: nextQty <= 0 ? "DELETE" : "PATCH",
         headers: { "Content-Type": "application/json" },
         body: nextQty <= 0 ? undefined : JSON.stringify({ quantity: nextQty }),
       });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (data.error) setError(data.error);
+      }
       await loadSnapshot();
     } finally {
       setBusy(false);
@@ -756,10 +773,15 @@ export function AdminTablesPanel({
     setBusy(true);
     setError("");
     const sessionSnapshot = selectedTable.activeSession;
-    const discountInKurus = Math.max(0, Math.round((Number(discountTl.replace(",", ".")) || 0) * 100));
+    const remainingBefore = sessionSnapshot.remainingInKurus;
+    const discountInKurus = Math.max(
+      0,
+      Math.min(remainingBefore, Math.round((Number(discountTl.replace(",", ".")) || 0) * 100)),
+    );
     const paidCashInKurus = Math.max(0, Math.round((Number(splitCashTl.replace(",", ".")) || 0) * 100));
     const paidCardInKurus = Math.max(0, Math.round((Number(splitCardTl.replace(",", ".")) || 0) * 100));
-    const finalTotal = Math.max(0, sessionSnapshot.subtotalInKurus - discountInKurus);
+    const finalTotal = Math.max(0, remainingBefore - discountInKurus);
+    const hadPreviousPartial = sessionSnapshot.settledInKurus > 0;
 
     try {
       const res = await fetch(`/api/admin/tables/${selectedTable.id}/close`, {
@@ -777,16 +799,47 @@ export function AdminTablesPanel({
       const data = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(data.error || "Hesap kapatılamadı.");
 
+      const remainingReceiptItems = sessionSnapshot.items
+        .filter((i) => i.unpaidQuantity > 0)
+        .map((i) => ({
+          productName: i.productName,
+          quantity: i.unpaidQuantity,
+          unitPriceInKurus: i.unitPriceInKurus,
+          lineTotalInKurus: i.unpaidLineTotalInKurus,
+          note: i.note,
+        }));
+
+      const receiptItems =
+        hadPreviousPartial && remainingReceiptItems.length > 0
+          ? remainingReceiptItems
+          : hadPreviousPartial
+            ? [
+                {
+                  productName: "Kalan Bakiye Kapama",
+                  quantity: 1,
+                  unitPriceInKurus: remainingBefore,
+                  lineTotalInKurus: remainingBefore,
+                },
+              ]
+            : sessionSnapshot.items;
+
       const receipt: PosPrintReceiptData = {
-        tableName: selectedTable.name,
+        tableName: hadPreviousPartial
+          ? `${selectedTable.name} · Kalan Hesap`
+          : selectedTable.name,
         tableZone: selectedTable.zone,
         openedAt: sessionSnapshot.openedAt,
         closedAt: new Date().toISOString(),
         guestCount: sessionSnapshot.guestCount,
         customerName: sessionSnapshot.customerName,
-        note: sessionNoteDraft.trim() || null,
-        items: sessionSnapshot.items,
-        subtotalInKurus: sessionSnapshot.subtotalInKurus,
+        note:
+          hadPreviousPartial
+            ? `Önceki ödemeler: ${money(sessionSnapshot.settledInKurus)}${
+                sessionNoteDraft.trim() ? ` · ${sessionNoteDraft.trim()}` : ""
+              }`
+            : sessionNoteDraft.trim() || null,
+        items: receiptItems,
+        subtotalInKurus: hadPreviousPartial ? remainingBefore : sessionSnapshot.subtotalInKurus,
         discountInKurus,
         totalInKurus: finalTotal,
         paymentMethod,
@@ -796,6 +849,9 @@ export function AdminTablesPanel({
       setCashTenderedTl("");
       setSplitCashTl("");
       setSplitCardTl("");
+      setSelectedPayQuantities({});
+      setPartialAmountTl("");
+      setPartialSplitLabel("");
       if (!staffMode) {
         const cashInKurus = Math.max(0, Math.round((Number(cashTenderedTl.replace(",", ".")) || 0) * 100));
         const changeAmt =
@@ -810,7 +866,7 @@ export function AdminTablesPanel({
           totalInKurus: finalTotal,
           paymentMethod,
           changeInKurus: changeAmt,
-          itemCount: sessionSnapshot.items.reduce((s, i) => s + i.quantity, 0),
+          itemCount: receiptItems.reduce((s, i) => s + i.quantity, 0),
           updatedAt: Date.now(),
         });
       }
@@ -825,6 +881,219 @@ export function AdminTablesPanel({
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handlePartialPayment(andPrint = false) {
+    if (!selectedTable?.activeSession || busy) return;
+    const sessionSnapshot = selectedTable.activeSession;
+    const mode = settlementMode === "amount" ? "amount" : "items";
+
+    const selections =
+      mode === "items"
+        ? sessionSnapshot.items
+            .map((item) => ({
+              itemId: item.id,
+              quantity: Math.min(
+                item.unpaidQuantity,
+                Math.max(0, selectedPayQuantities[item.id] ?? 0),
+              ),
+            }))
+            .filter((entry) => entry.quantity > 0)
+        : [];
+
+    if (mode === "items" && selections.length === 0) {
+      setError("Lütfen yukarıdaki adisyon listesinden ödenecek ürünleri seçin.");
+      return;
+    }
+
+    const enteredAmountKurus = Math.max(
+      0,
+      Math.round((Number(partialAmountTl.replace(",", ".")) || 0) * 100),
+    );
+    if (mode === "amount" && enteredAmountKurus <= 0) {
+      setError("Lütfen ödenecek tutarı girin veya eşit bölme (÷2, ÷3, ÷4) seçin.");
+      return;
+    }
+
+    const grossAmount =
+      mode === "items"
+        ? selections.reduce((sum, sel) => {
+            const found = sessionSnapshot.items.find((i) => i.id === sel.itemId);
+            return sum + (found ? found.unitPriceInKurus * sel.quantity : 0);
+          }, 0)
+        : enteredAmountKurus;
+
+    const discountInKurus = Math.max(
+      0,
+      Math.min(grossAmount, Math.round((Number(discountTl.replace(",", ".")) || 0) * 100)),
+    );
+    const paidCashInKurus = Math.max(
+      0,
+      Math.round((Number(splitCashTl.replace(",", ".")) || 0) * 100),
+    );
+    const paidCardInKurus = Math.max(
+      0,
+      Math.round((Number(splitCardTl.replace(",", ".")) || 0) * 100),
+    );
+    const netPayable = Math.max(0, grossAmount - discountInKurus);
+
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/admin/tables/${selectedTable.id}/partial-pay`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode,
+          selections: mode === "items" ? selections : undefined,
+          amountInKurus: mode === "amount" ? enteredAmountKurus : undefined,
+          splitLabel:
+            mode === "amount" ? partialSplitLabel || "Kısmi Hesap Ödemesi" : undefined,
+          paymentMethod,
+          discountInKurus,
+          paidCashInKurus,
+          paidCardInKurus,
+          onlineOrderIds: closeOnlineOrders ? selectedTable.onlineOrders.map((o) => o.id) : [],
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        autoClosed?: boolean;
+        remainingInKurus?: number;
+        payment?: AdminTableSessionPayment;
+      };
+      if (!res.ok || !data.payment) {
+        throw new Error(data.error || "Kısmi tahsilat alınamadı.");
+      }
+
+      const cashInKurus = Math.max(
+        0,
+        Math.round((Number(cashTenderedTl.replace(",", ".")) || 0) * 100),
+      );
+      const changeAmt =
+        paymentMethod === "cash" && cashInKurus > netPayable ? cashInKurus - netPayable : 0;
+
+      const receipt: PosPrintReceiptData = {
+        tableName: `${selectedTable.name} · Ayrı Ödeme #${data.payment.paymentNumber}`,
+        tableZone: selectedTable.zone,
+        openedAt: sessionSnapshot.openedAt,
+        closedAt: data.payment.createdAt,
+        guestCount: 1,
+        customerName: sessionSnapshot.customerName,
+        note: data.autoClosed
+          ? "Son kısmi ödeme — Masa hesabı kapandı"
+          : `Masada kalan bakiye: ${money(data.remainingInKurus ?? 0)}`,
+        items: data.payment.items.map((it) => ({
+          productName: it.productName,
+          quantity: it.quantity,
+          unitPriceInKurus: it.unitPriceInKurus,
+          lineTotalInKurus: it.lineTotalInKurus,
+        })),
+        subtotalInKurus: data.payment.grossAmountInKurus,
+        discountInKurus: data.payment.discountInKurus,
+        totalInKurus: data.payment.netAmountInKurus,
+        paymentMethod,
+      };
+
+      setSelectedPayQuantities({});
+      setPartialAmountTl("");
+      setPartialSplitLabel("");
+      setDiscountTl("");
+      setCashTenderedTl("");
+      setSplitCashTl("");
+      setSplitCardTl("");
+      if (data.autoClosed) {
+        setSettlementMode("full");
+      }
+
+      if (!staffMode) {
+        paidHoldUntilRef.current = Date.now() + 5000;
+        publishCustomerDisplayState({
+          mode: "paid",
+          sourceLabel: `${selectedTable.name} · Ayrı Ödeme #${data.payment.paymentNumber}`,
+          totalInKurus: data.payment.netAmountInKurus,
+          paymentMethod,
+          changeInKurus: changeAmt,
+          itemCount: data.payment.items.reduce((s, i) => s + i.quantity, 0),
+          updatedAt: Date.now(),
+        });
+      }
+
+      flashNotice(
+        data.autoClosed
+          ? `Son ödeme (${money(data.payment.netAmountInKurus)}) alındı, ${selectedTable.name} kapatıldı!`
+          : `Tahsilat #${data.payment.paymentNumber} (${money(data.payment.netAmountInKurus)}) alındı · Kalan: ${money(data.remainingInKurus ?? 0)}`,
+      );
+      await loadSnapshot();
+
+      if (andPrint) {
+        openReceiptPreview(receipt, true);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Kısmi tahsilat alınamadı.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggleOrIncrementItemSelection(item: AdminTableSessionItem) {
+    if (item.unpaidQuantity <= 0) return;
+    setSelectedPayQuantities((prev) => {
+      const current = Math.min(item.unpaidQuantity, Math.max(0, prev[item.id] ?? 0));
+      const next = current >= item.unpaidQuantity ? 0 : current + 1;
+      const copy = { ...prev };
+      if (next <= 0) delete copy[item.id];
+      else copy[item.id] = next;
+      return copy;
+    });
+  }
+
+  function setItemSelectionQty(item: AdminTableSessionItem, qty: number) {
+    const clamped = Math.min(item.unpaidQuantity, Math.max(0, qty));
+    setSelectedPayQuantities((prev) => {
+      const copy = { ...prev };
+      if (clamped <= 0) delete copy[item.id];
+      else copy[item.id] = clamped;
+      return copy;
+    });
+  }
+
+  function applyEqualSplit(ways: number) {
+    if (!activeSession || ways < 2) return;
+    const baseShare = Math.round(activeSession.subtotalInKurus / ways);
+    const remaining = activeSession.remainingInKurus;
+    // If remaining is already around one final share (within rounding tolerance), snap to exact remaining!
+    const shareKurus =
+      remaining <= baseShare + ways * 2 ? remaining : Math.min(remaining, baseShare);
+    setPartialAmountTl((shareKurus / 100).toFixed(2));
+    setPartialSplitLabel(`1/${ways} Eşit Pay`);
+  }
+
+  function openPartialPaymentReceipt(
+    table: { name: string; zone: string },
+    sessionOpenedAt: string,
+    customerName: string | null,
+    payment: AdminTableSessionPayment,
+  ) {
+    openReceiptPreview({
+      tableName: `${table.name} · Ödeme #${payment.paymentNumber}`,
+      tableZone: table.zone,
+      openedAt: sessionOpenedAt,
+      closedAt: payment.createdAt,
+      guestCount: 1,
+      customerName,
+      note: null,
+      items: payment.items.map((it) => ({
+        productName: it.productName,
+        quantity: it.quantity,
+        unitPriceInKurus: it.unitPriceInKurus,
+        lineTotalInKurus: it.lineTotalInKurus,
+      })),
+      subtotalInKurus: payment.grossAmountInKurus,
+      discountInKurus: payment.discountInKurus,
+      totalInKurus: payment.netAmountInKurus,
+      paymentMethod: payment.paymentMethod,
+    });
   }
 
   async function handleCreateTable(e: React.FormEvent) {
@@ -892,11 +1161,59 @@ export function AdminTablesPanel({
   }, [snapshot, kitchenModalTableId]);
   const discountKurus = Math.max(0, Math.round((Number(discountTl.replace(",", ".")) || 0) * 100));
   const posSubtotal = activeSession?.subtotalInKurus ?? 0;
-  const payableKurus = Math.max(0, posSubtotal - discountKurus);
+  const posSettled = activeSession?.settledInKurus ?? 0;
+  const posRemaining = activeSession?.remainingInKurus ?? posSubtotal;
+
+  const selectedPartialItems = useMemo(() => {
+    if (!activeSession) return [];
+    return activeSession.items
+      .map((item) => {
+        const qty = Math.min(
+          item.unpaidQuantity,
+          Math.max(0, selectedPayQuantities[item.id] ?? 0),
+        );
+        return { item, qty, lineTotal: qty * item.unitPriceInKurus };
+      })
+      .filter((entry) => entry.qty > 0);
+  }, [activeSession, selectedPayQuantities]);
+
+  const selectedItemsGrossKurus = useMemo(
+    () => selectedPartialItems.reduce((sum, entry) => sum + entry.lineTotal, 0),
+    [selectedPartialItems],
+  );
+  const selectedItemsTotalCount = useMemo(
+    () => selectedPartialItems.reduce((sum, entry) => sum + entry.qty, 0),
+    [selectedPartialItems],
+  );
+  const partialAmountGrossKurus = Math.min(
+    posRemaining,
+    Math.max(0, Math.round((Number(partialAmountTl.replace(",", ".")) || 0) * 100)),
+  );
+
+  const activeGrossTargetKurus =
+    settlementMode === "items"
+      ? selectedItemsGrossKurus
+      : settlementMode === "amount"
+        ? partialAmountGrossKurus
+        : posRemaining;
+
+  const effectiveDiscountKurus = Math.min(activeGrossTargetKurus, discountKurus);
+  const payableKurus = Math.max(0, activeGrossTargetKurus - effectiveDiscountKurus);
+  const fullRemainingPayableKurus = Math.max(0, posRemaining - Math.min(posRemaining, discountKurus));
   const cashTenderedKurus = Math.max(0, Math.round((Number(cashTenderedTl.replace(",", ".")) || 0) * 100));
   const changeKurus = cashTenderedKurus > payableKurus ? cashTenderedKurus - payableKurus : 0;
   const splitCashKurus = Math.max(0, Math.round((Number(splitCashTl.replace(",", ".")) || 0) * 100));
   const splitCardKurus = Math.max(0, Math.round((Number(splitCardTl.replace(",", ".")) || 0) * 100));
+
+  const sortedSessionItems = useMemo(() => {
+    if (!activeSession) return [];
+    // Keep unpaid / partially paid items at top, fully paid items neatly at bottom
+    return [...activeSession.items].sort((a, b) => {
+      const aDone = a.unpaidQuantity === 0 ? 1 : 0;
+      const bDone = b.unpaidQuantity === 0 ? 1 : 0;
+      return aDone - bDone;
+    });
+  }, [activeSession]);
 
   // Real-time Customer Display sync (2nd monitor on POS PC)
   useEffect(() => {
@@ -908,14 +1225,71 @@ export function AdminTablesPanel({
       return;
     }
 
-    const posItems = activeSession?.items ?? [];
+    // If cashier is actively selecting items or entering split share for one guest, show THAT guest's sub-bill on Screen 2!
+    if (activeSession && settlementMode === "items" && selectedPartialItems.length > 0) {
+      paidHoldUntilRef.current = 0;
+      const total = Math.max(0, selectedItemsGrossKurus - effectiveDiscountKurus);
+      const cashChange = cashTenderedKurus > total ? cashTenderedKurus - total : 0;
+      publishCustomerDisplayState({
+        mode: "checkout",
+        sourceLabel: `${selectedTable.name} · Ayrı Ödeme`,
+        customerName: activeSession.customerName ?? null,
+        items: selectedPartialItems.map(({ item, qty, lineTotal }) => ({
+          productName: item.productName,
+          quantity: qty,
+          unitPriceInKurus: item.unitPriceInKurus,
+          lineTotalInKurus: lineTotal,
+        })),
+        subtotalInKurus: selectedItemsGrossKurus,
+        discountInKurus: effectiveDiscountKurus,
+        totalInKurus: total,
+        paymentMethod,
+        cashTenderedInKurus: cashTenderedKurus,
+        changeInKurus: cashChange,
+        splitCashInKurus: splitCashKurus,
+        splitCardInKurus: splitCardKurus,
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+
+    if (activeSession && settlementMode === "amount" && partialAmountGrossKurus > 0) {
+      paidHoldUntilRef.current = 0;
+      const total = Math.max(0, partialAmountGrossKurus - effectiveDiscountKurus);
+      const cashChange = cashTenderedKurus > total ? cashTenderedKurus - total : 0;
+      publishCustomerDisplayState({
+        mode: "checkout",
+        sourceLabel: `${selectedTable.name} · ${partialSplitLabel || "Kısmi Ödeme"}`,
+        customerName: activeSession.customerName ?? null,
+        items: [
+          {
+            productName: partialSplitLabel || "Kısmi Hesap Payı",
+            quantity: 1,
+            unitPriceInKurus: partialAmountGrossKurus,
+            lineTotalInKurus: partialAmountGrossKurus,
+          },
+        ],
+        subtotalInKurus: partialAmountGrossKurus,
+        discountInKurus: effectiveDiscountKurus,
+        totalInKurus: total,
+        paymentMethod,
+        cashTenderedInKurus: cashTenderedKurus,
+        changeInKurus: cashChange,
+        splitCashInKurus: splitCashKurus,
+        splitCardInKurus: splitCardKurus,
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+
+    const posItems = (activeSession?.items ?? []).filter((i) => i.unpaidQuantity > 0);
     const qrItems = selectedTable.onlineOrders.flatMap((o) => o.items);
     const combinedItems = [
       ...posItems.map((i) => ({
         productName: i.productName,
-        quantity: i.quantity,
+        quantity: i.unpaidQuantity,
         unitPriceInKurus: i.unitPriceInKurus,
-        lineTotalInKurus: i.lineTotalInKurus,
+        lineTotalInKurus: i.unpaidLineTotalInKurus,
       })),
       ...qrItems.map((i) => ({
         productName: `${i.productName} (QR)`,
@@ -925,7 +1299,7 @@ export function AdminTablesPanel({
       })),
     ];
 
-    if (combinedItems.length === 0) {
+    if (combinedItems.length === 0 && posRemaining <= 0) {
       if (Date.now() >= paidHoldUntilRef.current) {
         publishCustomerDisplayState({ mode: "idle", updatedAt: Date.now() });
       }
@@ -934,8 +1308,9 @@ export function AdminTablesPanel({
 
     paidHoldUntilRef.current = 0;
     const qrSubtotal = selectedTable.onlineOrders.reduce((s, o) => s + o.totalInKurus, 0);
-    const subtotal = posSubtotal + qrSubtotal;
-    const total = Math.max(0, subtotal - discountKurus);
+    const subtotal = posRemaining + qrSubtotal;
+    const clampedDisc = Math.min(subtotal, discountKurus);
+    const total = Math.max(0, subtotal - clampedDisc);
     const cashChange = cashTenderedKurus > total ? cashTenderedKurus - total : 0;
 
     publishCustomerDisplayState({
@@ -943,11 +1318,23 @@ export function AdminTablesPanel({
       sourceLabel:
         selectedTable.code === "KASA"
           ? "Ayakta / Hızlı Satış"
-          : `${selectedTable.name} · ${selectedTable.zone}`,
+          : posSettled > 0
+            ? `${selectedTable.name} · Kalan Hesap`
+            : `${selectedTable.name} · ${selectedTable.zone}`,
       customerName: activeSession?.customerName ?? null,
-      items: combinedItems,
+      items:
+        combinedItems.length > 0
+          ? combinedItems
+          : [
+              {
+                productName: "Kalan Masa Bakiyesi",
+                quantity: 1,
+                unitPriceInKurus: posRemaining,
+                lineTotalInKurus: posRemaining,
+              },
+            ],
       subtotalInKurus: subtotal,
-      discountInKurus: discountKurus,
+      discountInKurus: clampedDisc,
       totalInKurus: total,
       paymentMethod: activeSession ? paymentMethod : null,
       cashTenderedInKurus: cashTenderedKurus,
@@ -960,8 +1347,15 @@ export function AdminTablesPanel({
     staffMode,
     selectedTable,
     activeSession,
-    posSubtotal,
+    posRemaining,
+    posSettled,
+    settlementMode,
+    selectedPartialItems,
+    selectedItemsGrossKurus,
+    partialAmountGrossKurus,
+    partialSplitLabel,
     discountKurus,
+    effectiveDiscountKurus,
     paymentMethod,
     cashTenderedKurus,
     splitCashKurus,
@@ -1159,8 +1553,9 @@ export function AdminTablesPanel({
               visibleTables.map((table) => {
                 const isOpen = table.activeSession !== null;
                 const hasQr = table.onlineOrders.length > 0;
-                const totalKurus =
-                  (table.activeSession?.subtotalInKurus ?? 0) +
+                const settledKurus = table.activeSession?.settledInKurus ?? 0;
+                const remainingKurus =
+                  (table.activeSession?.remainingInKurus ?? 0) +
                   table.onlineOrders.reduce((s, o) => s + o.totalInKurus, 0);
                 const cardKitchenTickets = table.activeSession?.kitchenTickets ?? [];
                 const cardPendingKitchen = table.activeSession
@@ -1239,8 +1634,14 @@ export function AdminTablesPanel({
                       <div className="admin-pos-table-total">
                         {isOpen || hasQr ? (
                           <>
-                            <strong>{money(totalKurus)}</strong>
-                            {hasQr && <small>QR ({table.onlineOrders.length})</small>}
+                            <strong>{money(remainingKurus)}</strong>
+                            {settledKurus > 0 ? (
+                              <small className="admin-pos-card-paid-pill">
+                                Ödenen: {money(settledKurus)}
+                              </small>
+                            ) : hasQr ? (
+                              <small>QR ({table.onlineOrders.length})</small>
+                            ) : null}
                           </>
                         ) : (
                           <span className="admin-pos-table-idle">Sipariş yok</span>
@@ -1514,8 +1915,8 @@ export function AdminTablesPanel({
               className={mobilePosTab === "ticket" ? "is-current" : ""}
               onClick={() => setMobilePosTab("ticket")}
             >
-              Adisyon ({activeSession?.items.reduce((s, i) => s + i.quantity, 0) ?? 0})
-              {activeSession ? ` · ${money(payableKurus)}` : ""}
+              Adisyon ({activeSession?.items.reduce((s, i) => s + i.unpaidQuantity, 0) ?? 0})
+              {activeSession ? ` · ${money(fullRemainingPayableKurus)}` : ""}
             </button>
           </div>
 
@@ -1733,11 +2134,63 @@ export function AdminTablesPanel({
               ) : (
                 <>
                   <div className="admin-pos-ticket-head">
-                    <h4>Adisyon Kalemleri ({activeSession.items.length})</h4>
+                    <h4>
+                      Adisyon Kalemleri ({activeSession.items.length})
+                      {settlementMode === "items" && (
+                        <small className="admin-pos-split-hint-badge">Ödenecek ürüne dokunun</small>
+                      )}
+                    </h4>
                     <span>
                       {activeSession.customerName ? activeSession.customerName : `${activeSession.guestCount} kişi`}
                     </span>
                   </div>
+
+                  {activeSession.payments.length > 0 && (
+                    <div className="admin-pos-payments-strip">
+                      <button
+                        type="button"
+                        className="admin-pos-payments-toggle"
+                        onClick={() => setShowPaymentsList((v) => !v)}
+                      >
+                        <span>
+                          ✓ {activeSession.payments.length} Kısmi Ödeme Alındı:{" "}
+                          <strong>{money(posSettled)}</strong>
+                        </span>
+                        <small>{showPaymentsList ? "Gizle ▲" : "Detay / Fiş ▼"}</small>
+                      </button>
+                      {showPaymentsList && (
+                        <ul className="admin-pos-payments-list">
+                          {activeSession.payments.map((pmt) => (
+                            <li key={pmt.id}>
+                              <div>
+                                <b>#{pmt.paymentNumber} · {posPaymentLabel(pmt.paymentMethod)}</b>
+                                <small>
+                                  {formatTime(pmt.createdAt)} ·{" "}
+                                  {pmt.items.map((it) => `${it.quantity}× ${it.productName}`).join(", ")}
+                                </small>
+                              </div>
+                              <div className="admin-pos-payments-list-right">
+                                <strong>{money(pmt.netAmountInKurus)}</strong>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openPartialPaymentReceipt(
+                                      selectedTable,
+                                      activeSession.openedAt,
+                                      activeSession.customerName,
+                                      pmt,
+                                    )
+                                  }
+                                >
+                                  Fiş
+                                </button>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
 
                   <div className="admin-pos-ticket-items">
                     {activeSession.items.length === 0 ? (
@@ -1745,7 +2198,7 @@ export function AdminTablesPanel({
                         Adisyon açık. Soldaki menüden ürün dokunarak ekleyin.
                       </p>
                     ) : (
-                      activeSession.items.map((item) => {
+                      sortedSessionItems.map((item) => {
                         const isCounter = item.prepStation === "counter";
                         const sentQty = Math.min(
                           item.quantity,
@@ -1761,12 +2214,50 @@ export function AdminTablesPanel({
                               ? `${sentQty} mutfakta · ${waitingQty} yeni`
                               : "Bekliyor";
 
+                        const isFullyPaid = item.unpaidQuantity === 0;
+                        const isPartiallyPaid = item.paidQuantity > 0 && item.unpaidQuantity > 0;
+                        const isItemSplitMode = !staffMode && settlementMode === "items";
+                        const selectedQty = isItemSplitMode
+                          ? Math.min(item.unpaidQuantity, Math.max(0, selectedPayQuantities[item.id] ?? 0))
+                          : 0;
+
                         return (
-                          <div key={item.id} className="admin-pos-bill-item">
+                          <div
+                            key={item.id}
+                            className={`admin-pos-bill-item ${isFullyPaid ? "is-paid-done" : ""} ${
+                              isItemSplitMode && !isFullyPaid ? "is-split-selectable" : ""
+                            } ${selectedQty > 0 ? "is-split-selected" : ""}`}
+                            onClick={
+                              isItemSplitMode && !isFullyPaid
+                                ? () => toggleOrIncrementItemSelection(item)
+                                : undefined
+                            }
+                          >
                             <div className="admin-pos-bill-item-info">
-                              <strong>{item.productName}</strong>
-                              <small>{money(item.unitPriceInKurus)} / adet</small>
+                              <strong>
+                                {item.productName}
+                                {selectedQty > 0 && (
+                                  <span className="admin-pos-split-picked-pill">
+                                    {selectedQty}× seçildi
+                                  </span>
+                                )}
+                              </strong>
+                              <small>
+                                {money(item.unitPriceInKurus)} / adet
+                                {isPartiallyPaid
+                                  ? ` · ${item.paidQuantity}× ödendi, ${item.unpaidQuantity}× kaldı`
+                                  : ""}
+                              </small>
                               <div className="admin-pos-bill-item-meta">
+                                {isFullyPaid ? (
+                                  <span className="admin-pos-item-paid-badge is-full">
+                                    ✓ Tamamı Ödendi ({item.quantity}×)
+                                  </span>
+                                ) : isPartiallyPaid ? (
+                                  <span className="admin-pos-item-paid-badge is-partial">
+                                    {item.paidQuantity}× Ödendi · {item.unpaidQuantity}× Kalan
+                                  </span>
+                                ) : null}
                                 <span
                                   className={`admin-pos-item-kitchen-badge ${
                                     isCounter
@@ -1783,24 +2274,30 @@ export function AdminTablesPanel({
                                     Not: {item.note}
                                   </span>
                                 )}
-                                <button
-                                  type="button"
-                                  className="admin-pos-item-note-btn"
-                                  onClick={() => {
-                                    if (editingNoteItemId === item.id) {
-                                      setEditingNoteItemId(null);
-                                      setEditingNoteValue("");
-                                    } else {
-                                      setEditingNoteItemId(item.id);
-                                      setEditingNoteValue(item.note ?? "");
-                                    }
-                                  }}
-                                >
-                                  {item.note ? "Not Düzenle" : "+ Mutfak Notu"}
-                                </button>
+                                {!isItemSplitMode && !isFullyPaid && (
+                                  <button
+                                    type="button"
+                                    className="admin-pos-item-note-btn"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (editingNoteItemId === item.id) {
+                                        setEditingNoteItemId(null);
+                                        setEditingNoteValue("");
+                                      } else {
+                                        setEditingNoteItemId(item.id);
+                                        setEditingNoteValue(item.note ?? "");
+                                      }
+                                    }}
+                                  >
+                                    {item.note ? "Not Düzenle" : "+ Mutfak Notu"}
+                                  </button>
+                                )}
                               </div>
-                              {editingNoteItemId === item.id && (
-                                <div className="admin-pos-item-note-edit">
+                              {!isItemSplitMode && editingNoteItemId === item.id && (
+                                <div
+                                  className="admin-pos-item-note-edit"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
                                   <input
                                     type="text"
                                     placeholder="Örn: az tuzlu, bol yağlı…"
@@ -1832,26 +2329,70 @@ export function AdminTablesPanel({
                                 </div>
                               )}
                             </div>
-                            <div className="admin-pos-qty">
-                              <button
-                                type="button"
-                                onClick={() => void handleUpdateItemQty(item.id, item.quantity - 1)}
-                                disabled={busy}
-                                aria-label={`${item.productName} azalt`}
-                              >
-                                −
-                              </button>
-                              <span>{item.quantity}</span>
-                              <button
-                                type="button"
-                                onClick={() => void handleUpdateItemQty(item.id, item.quantity + 1)}
-                                disabled={busy}
-                                aria-label={`${item.productName} artır`}
-                              >
-                                +
-                              </button>
-                            </div>
-                            <b className="admin-pos-bill-line-total">{money(item.lineTotalInKurus)}</b>
+
+                            {isItemSplitMode ? (
+                              isFullyPaid ? (
+                                <span className="admin-pos-split-done-label">Ödendi</span>
+                              ) : (
+                                <div
+                                  className="admin-pos-split-stepper"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => setItemSelectionQty(item, selectedQty - 1)}
+                                    disabled={busy || selectedQty <= 0}
+                                    aria-label={`${item.productName} seçimi azalt`}
+                                  >
+                                    −
+                                  </button>
+                                  <span>
+                                    {selectedQty}/{item.unpaidQuantity}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setItemSelectionQty(item, selectedQty + 1)}
+                                    disabled={busy || selectedQty >= item.unpaidQuantity}
+                                    aria-label={`${item.productName} seçimi artır`}
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              )
+                            ) : (
+                              <div className="admin-pos-qty">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleUpdateItemQty(item.id, item.quantity - 1)}
+                                  disabled={busy || item.quantity <= item.paidQuantity}
+                                  title={
+                                    item.paidQuantity > 0 && item.quantity <= item.paidQuantity
+                                      ? "Tahsil edilmiş adet silinemez"
+                                      : undefined
+                                  }
+                                  aria-label={`${item.productName} azalt`}
+                                >
+                                  −
+                                </button>
+                                <span>{item.quantity}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleUpdateItemQty(item.id, item.quantity + 1)}
+                                  disabled={busy}
+                                  aria-label={`${item.productName} artır`}
+                                >
+                                  +
+                                </button>
+                              </div>
+                            )}
+
+                            <b className="admin-pos-bill-line-total">
+                              {isItemSplitMode && selectedQty > 0
+                                ? money(selectedQty * item.unitPriceInKurus)
+                                : isPartiallyPaid
+                                  ? money(item.unpaidLineTotalInKurus)
+                                  : money(item.lineTotalInKurus)}
+                            </b>
                           </div>
                         );
                       })
@@ -1860,15 +2401,114 @@ export function AdminTablesPanel({
 
                   {!staffMode && (
                     <div className="admin-pos-settlement">
+                      <div className="admin-pos-split-modes" role="tablist" aria-label="Ödeme tipi">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={settlementMode === "full"}
+                          className={settlementMode === "full" ? "is-current" : ""}
+                          onClick={() => setSettlementMode("full")}
+                        >
+                          {posSettled > 0 ? "Kalanı Kapat" : "Tek Hesap"}
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={settlementMode === "items"}
+                          className={settlementMode === "items" ? "is-current" : ""}
+                          onClick={() => setSettlementMode("items")}
+                        >
+                          Ürün Seç (Ayrı Öde)
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={settlementMode === "amount"}
+                          className={settlementMode === "amount" ? "is-current" : ""}
+                          onClick={() => setSettlementMode("amount")}
+                        >
+                          Eşit Böl / Tutar
+                        </button>
+                      </div>
+
+                      {settlementMode === "items" && (
+                        <div className="admin-pos-split-bar">
+                          <span>
+                            {selectedItemsTotalCount > 0
+                              ? `${selectedItemsTotalCount} adet seçildi (${money(selectedItemsGrossKurus)})`
+                              : "Yukarıdan müşterinin yediği ürünlere dokunun"}
+                          </span>
+                          {selectedItemsTotalCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedPayQuantities({})}
+                            >
+                              Sıfırla
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {settlementMode === "amount" && (
+                        <div className="admin-pos-equal-split-box">
+                          <div className="admin-pos-equal-chips">
+                            {(
+                              activeSession.guestCount > 4
+                                ? [2, 3, 4, activeSession.guestCount]
+                                : [2, 3, 4]
+                            ).map((ways) => (
+                              <button
+                                key={ways}
+                                type="button"
+                                className={
+                                  partialSplitLabel === `1/${ways} Eşit Pay` ? "is-current" : ""
+                                }
+                                onClick={() => applyEqualSplit(ways)}
+                              >
+                                ÷{ways} Kişi
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPartialAmountTl((posRemaining / 100).toFixed(2));
+                                setPartialSplitLabel("Kalan Bakiye");
+                              }}
+                            >
+                              Kalan ({money(posRemaining)})
+                            </button>
+                          </div>
+                          <div className="admin-pos-equal-input-row">
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              placeholder="Ödenecek tutar (₺) — Örn: 350"
+                              value={partialAmountTl}
+                              onChange={(e) => {
+                                setPartialAmountTl(e.target.value);
+                                setPartialSplitLabel("Kısmi Tutar Ödemesi");
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
                       <div className="admin-pos-payable">
                         <div>
-                          <span>Ödenecek Tutar</span>
-                          {(discountKurus > 0 || qrTotalKurus > 0) && (
-                            <small>
-                              Adisyon: {money(posSubtotal)}
-                              {discountKurus > 0 ? ` · İndirim −${money(discountKurus)}` : ""}
-                            </small>
-                          )}
+                          <span>
+                            {settlementMode === "items"
+                              ? "Seçilen Ürünler Tutarı"
+                              : settlementMode === "amount"
+                                ? "Bu Kişinin Ödeyeceği"
+                                : posSettled > 0
+                                  ? "Masada Kalan Tutar"
+                                  : "Ödenecek Tutar"}
+                          </span>
+                          <small>
+                            Toplam: {money(posSubtotal)}
+                            {posSettled > 0 ? ` · Ödenen: ${money(posSettled)} · Kalan: ${money(posRemaining)}` : ""}
+                            {effectiveDiscountKurus > 0 ? ` · İndirim −${money(effectiveDiscountKurus)}` : ""}
+                          </small>
                         </div>
                         <strong>{money(payableKurus)}</strong>
                       </div>
@@ -1991,24 +2631,47 @@ export function AdminTablesPanel({
                         </label>
                       )}
 
-                      <div className="admin-pos-close-actions">
-                        <button
-                          type="button"
-                          className="admin-pos-primary-btn"
-                          onClick={() => void handleCloseTable(false)}
-                          disabled={busy}
-                        >
-                          Tahsil Et &amp; Kapat
-                        </button>
-                        <button
-                          type="button"
-                          className="admin-pos-secondary-btn"
-                          onClick={() => void handleCloseTable(true)}
-                          disabled={busy}
-                        >
-                          Kapat &amp; Fiş Yazdır
-                        </button>
-                      </div>
+                      {settlementMode === "full" ? (
+                        <div className="admin-pos-close-actions">
+                          <button
+                            type="button"
+                            className="admin-pos-primary-btn"
+                            onClick={() => void handleCloseTable(false)}
+                            disabled={busy}
+                          >
+                            {posSettled > 0 ? "Kalanı Tahsil Et & Kapat" : "Tahsil Et & Kapat"}
+                          </button>
+                          <button
+                            type="button"
+                            className="admin-pos-secondary-btn"
+                            onClick={() => void handleCloseTable(true)}
+                            disabled={busy}
+                          >
+                            Kapat &amp; Fiş Yazdır
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="admin-pos-close-actions">
+                          <button
+                            type="button"
+                            className="admin-pos-primary-btn"
+                            onClick={() => void handlePartialPayment(false)}
+                            disabled={busy || activeGrossTargetKurus <= 0}
+                          >
+                            {activeGrossTargetKurus > 0
+                              ? `Ayrı Tahsil Et (${money(payableKurus)})`
+                              : "Ödenecek Seçin"}
+                          </button>
+                          <button
+                            type="button"
+                            className="admin-pos-secondary-btn"
+                            onClick={() => void handlePartialPayment(true)}
+                            disabled={busy || activeGrossTargetKurus <= 0}
+                          >
+                            Tahsil Et &amp; Fiş
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </>

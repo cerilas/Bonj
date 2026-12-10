@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { cafeTables, tableSessions } from "@/db/schema";
+import { ensureKitchenSchemaReady } from "@/lib/admin-tables";
 import { getTableOperator, logTableActivity, staffRoleLabel } from "@/lib/staff-auth";
 
 export async function POST(
@@ -25,6 +26,7 @@ export async function POST(
     note?: string;
   };
 
+  await ensureKitchenSchemaReady();
   const db = getDb();
   const [table] = await db
     .select({ id: cafeTables.id })

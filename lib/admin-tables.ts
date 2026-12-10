@@ -8,6 +8,7 @@ import {
   tableActivityLogs,
   tableKitchenTickets,
   tableSessionItems,
+  tableSessionPayments,
   tableSessions,
 } from "@/db/schema";
 import type { MenuPrepStation } from "@/lib/menu";
@@ -20,8 +21,11 @@ export type AdminTableSessionItem = {
   prepStation: MenuPrepStation;
   unitPriceInKurus: number;
   quantity: number;
+  paidQuantity: number;
+  unpaidQuantity: number;
   kitchenSentQuantity: number;
   lineTotalInKurus: number;
+  unpaidLineTotalInKurus: number;
   note: string | null;
   source: string;
   orderId: number | null;
@@ -45,6 +49,31 @@ export type AdminTableKitchenTicket = {
   createdAt: string;
 };
 
+export type AdminPartialPaymentItem = {
+  itemId?: number | null;
+  productName: string;
+  quantity: number;
+  unitPriceInKurus: number;
+  lineTotalInKurus: number;
+};
+
+export type AdminTableSessionPayment = {
+  id: number;
+  tableId: number;
+  sessionId: number;
+  paymentNumber: number;
+  paymentMode: "items" | "amount" | "close";
+  paymentMethod: string;
+  grossAmountInKurus: number;
+  discountInKurus: number;
+  netAmountInKurus: number;
+  paidCashInKurus: number;
+  paidCardInKurus: number;
+  actorName: string;
+  items: AdminPartialPaymentItem[];
+  createdAt: string;
+};
+
 export type AdminTableSession = {
   id: number;
   tableId: number;
@@ -56,10 +85,13 @@ export type AdminTableSession = {
   paidCashInKurus: number;
   paidCardInKurus: number;
   discountInKurus: number;
+  settledInKurus: number;
+  remainingInKurus: number;
   openedAt: string;
   closedAt: string | null;
   items: AdminTableSessionItem[];
   kitchenTickets: AdminTableKitchenTicket[];
+  payments: AdminTableSessionPayment[];
   subtotalInKurus: number;
 };
 
@@ -183,6 +215,14 @@ export async function ensureKitchenSchemaReady() {
       add column if not exists kitchen_sent_quantity integer not null default 0
     `);
     await db.execute(sql`
+      alter table table_session_items
+      add column if not exists paid_quantity integer not null default 0
+    `);
+    await db.execute(sql`
+      alter table table_sessions
+      add column if not exists settled_kurus integer not null default 0
+    `);
+    await db.execute(sql`
       create table if not exists table_kitchen_tickets (
         id serial primary key,
         table_id integer not null references cafe_tables(id) on delete cascade,
@@ -201,6 +241,32 @@ export async function ensureKitchenSchemaReady() {
     await db.execute(sql`
       create index if not exists table_kitchen_tickets_table_idx
       on table_kitchen_tickets (table_id, created_at)
+    `);
+    await db.execute(sql`
+      create table if not exists table_session_payments (
+        id serial primary key,
+        table_id integer not null references cafe_tables(id) on delete cascade,
+        session_id integer not null references table_sessions(id) on delete cascade,
+        payment_number integer not null default 1,
+        payment_mode varchar(20) not null default 'items',
+        payment_method varchar(24) not null,
+        gross_amount_in_kurus integer not null default 0,
+        discount_in_kurus integer not null default 0,
+        net_amount_in_kurus integer not null default 0,
+        paid_cash_in_kurus integer not null default 0,
+        paid_card_in_kurus integer not null default 0,
+        actor_name varchar(120) not null default 'Kasa',
+        items_json text,
+        created_at timestamptz not null default now()
+      )
+    `);
+    await db.execute(sql`
+      create index if not exists table_session_payments_session_idx
+      on table_session_payments (session_id, id)
+    `);
+    await db.execute(sql`
+      create index if not exists table_session_payments_created_idx
+      on table_session_payments (created_at)
     `);
     kitchenSchemaEnsured = true;
   })();
@@ -289,59 +355,81 @@ export async function getAdminTablesSnapshot(): Promise<AdminTablesSnapshot> {
   const db = getDb();
   await Promise.all([ensureDefaultCafeTables(), ensureKitchenSchemaReady()]);
 
-  const tableRows = await db
-    .select()
-    .from(cafeTables)
-    .where(eq(cafeTables.isActive, true))
-    .orderBy(asc(cafeTables.sortOrder), asc(cafeTables.id));
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
 
-  const openSessionRows = await db
-    .select()
-    .from(tableSessions)
-    .where(eq(tableSessions.status, "open"))
-    .orderBy(desc(tableSessions.openedAt));
-
-  const closedSessionRows = await db
-    .select()
-    .from(tableSessions)
-    .where(eq(tableSessions.status, "closed"))
-    .orderBy(desc(tableSessions.closedAt))
-    .limit(20);
+  const [tableRows, openSessionRows, closedSessionRows, todayClosedAggregateRows] =
+    await Promise.all([
+      db
+        .select()
+        .from(cafeTables)
+        .where(eq(cafeTables.isActive, true))
+        .orderBy(asc(cafeTables.sortOrder), asc(cafeTables.id)),
+      db
+        .select()
+        .from(tableSessions)
+        .where(eq(tableSessions.status, "open"))
+        .orderBy(desc(tableSessions.openedAt)),
+      db
+        .select()
+        .from(tableSessions)
+        .where(eq(tableSessions.status, "closed"))
+        .orderBy(desc(tableSessions.closedAt))
+        .limit(20),
+      db
+        .select({
+          cash: sql<number>`coalesce(sum(${tableSessions.paidCashInKurus}), 0)::int`,
+          card: sql<number>`coalesce(sum(${tableSessions.paidCardInKurus}), 0)::int`,
+          closedCount: sql<number>`count(*)::int`,
+        })
+        .from(tableSessions)
+        .where(
+          and(
+            eq(tableSessions.status, "closed"),
+            gte(tableSessions.closedAt, todayStart),
+          ),
+        ),
+    ]);
 
   const allSessionIds = [
     ...openSessionRows.map((s) => s.id),
     ...closedSessionRows.map((s) => s.id),
   ];
 
-  const sessionItemRows = allSessionIds.length
-    ? await db
-        .select({
-          id: tableSessionItems.id,
-          sessionId: tableSessionItems.sessionId,
-          menuItemId: tableSessionItems.menuItemId,
-          productName: tableSessionItems.productName,
-          prepStation: menuItems.prepStation,
-          unitPriceInKurus: tableSessionItems.unitPriceInKurus,
-          quantity: tableSessionItems.quantity,
-          kitchenSentQuantity: tableSessionItems.kitchenSentQuantity,
-          note: tableSessionItems.note,
-          source: tableSessionItems.source,
-          orderId: tableSessionItems.orderId,
-          createdAt: tableSessionItems.createdAt,
-        })
-        .from(tableSessionItems)
-        .leftJoin(menuItems, eq(tableSessionItems.menuItemId, menuItems.id))
-        .where(inArray(tableSessionItems.sessionId, allSessionIds))
-        .orderBy(asc(tableSessionItems.createdAt), asc(tableSessionItems.id))
-    : [];
-
-  const kitchenTicketRows = allSessionIds.length
-    ? await db
-        .select()
-        .from(tableKitchenTickets)
-        .where(inArray(tableKitchenTickets.sessionId, allSessionIds))
-        .orderBy(desc(tableKitchenTickets.id))
-    : [];
+  const [sessionItemRows, kitchenTicketRows, sessionPaymentRows] = allSessionIds.length
+    ? await Promise.all([
+        db
+          .select({
+            id: tableSessionItems.id,
+            sessionId: tableSessionItems.sessionId,
+            menuItemId: tableSessionItems.menuItemId,
+            productName: tableSessionItems.productName,
+            prepStation: menuItems.prepStation,
+            unitPriceInKurus: tableSessionItems.unitPriceInKurus,
+            quantity: tableSessionItems.quantity,
+            paidQuantity: tableSessionItems.paidQuantity,
+            kitchenSentQuantity: tableSessionItems.kitchenSentQuantity,
+            note: tableSessionItems.note,
+            source: tableSessionItems.source,
+            orderId: tableSessionItems.orderId,
+            createdAt: tableSessionItems.createdAt,
+          })
+          .from(tableSessionItems)
+          .leftJoin(menuItems, eq(tableSessionItems.menuItemId, menuItems.id))
+          .where(inArray(tableSessionItems.sessionId, allSessionIds))
+          .orderBy(asc(tableSessionItems.createdAt), asc(tableSessionItems.id)),
+        db
+          .select()
+          .from(tableKitchenTickets)
+          .where(inArray(tableKitchenTickets.sessionId, allSessionIds))
+          .orderBy(desc(tableKitchenTickets.id)),
+        db
+          .select()
+          .from(tableSessionPayments)
+          .where(inArray(tableSessionPayments.sessionId, allSessionIds))
+          .orderBy(asc(tableSessionPayments.id)),
+      ])
+    : [[], [], []];
 
   const ticketsBySession = new Map<number, AdminTableKitchenTicket[]>();
   for (const row of kitchenTicketRows) {
@@ -375,9 +463,63 @@ export async function getAdminTablesSnapshot(): Promise<AdminTablesSnapshot> {
     ticketsBySession.set(row.sessionId, list);
   }
 
+  const paymentsBySession = new Map<number, AdminTableSessionPayment[]>();
+  for (const row of sessionPaymentRows) {
+    let parsedItems: AdminPartialPaymentItem[] = [];
+    if (row.itemsJson) {
+      try {
+        const raw = JSON.parse(row.itemsJson) as unknown;
+        if (Array.isArray(raw)) {
+          parsedItems = raw.map((it) => {
+            const item = (it ?? {}) as Record<string, unknown>;
+            const qty = Math.max(1, Number(item.quantity ?? 1) || 1);
+            const unit = Math.max(0, Number(item.unitPriceInKurus ?? 0) || 0);
+            return {
+              itemId: typeof item.itemId === "number" ? item.itemId : null,
+              productName: String(item.productName ?? ""),
+              quantity: qty,
+              unitPriceInKurus: unit,
+              lineTotalInKurus:
+                typeof item.lineTotalInKurus === "number"
+                  ? item.lineTotalInKurus
+                  : unit * qty,
+            };
+          });
+        }
+      } catch {
+        parsedItems = [];
+      }
+    }
+    const list = paymentsBySession.get(row.sessionId) ?? [];
+    list.push({
+      id: row.id,
+      tableId: row.tableId,
+      sessionId: row.sessionId,
+      paymentNumber: row.paymentNumber,
+      paymentMode:
+        row.paymentMode === "amount"
+          ? "amount"
+          : row.paymentMode === "close"
+            ? "close"
+            : "items",
+      paymentMethod: row.paymentMethod,
+      grossAmountInKurus: row.grossAmountInKurus,
+      discountInKurus: row.discountInKurus,
+      netAmountInKurus: row.netAmountInKurus,
+      paidCashInKurus: row.paidCashInKurus,
+      paidCardInKurus: row.paidCardInKurus,
+      actorName: row.actorName,
+      items: parsedItems,
+      createdAt: row.createdAt.toISOString(),
+    });
+    paymentsBySession.set(row.sessionId, list);
+  }
+
   const itemsBySession = new Map<number, AdminTableSessionItem[]>();
   for (const row of sessionItemRows) {
     const list = itemsBySession.get(row.sessionId) ?? [];
+    const paidQty = Math.min(row.quantity, Math.max(0, row.paidQuantity ?? 0));
+    const unpaidQty = Math.max(0, row.quantity - paidQty);
     list.push({
       id: row.id,
       sessionId: row.sessionId,
@@ -386,8 +528,11 @@ export async function getAdminTablesSnapshot(): Promise<AdminTablesSnapshot> {
       prepStation: row.prepStation === "counter" ? "counter" : "kitchen",
       unitPriceInKurus: row.unitPriceInKurus,
       quantity: row.quantity,
+      paidQuantity: paidQty,
+      unpaidQuantity: unpaidQty,
       kitchenSentQuantity: Math.min(row.quantity, Math.max(0, row.kitchenSentQuantity ?? 0)),
       lineTotalInKurus: row.unitPriceInKurus * row.quantity,
+      unpaidLineTotalInKurus: row.unitPriceInKurus * unpaidQty,
       note: row.note,
       source: row.source,
       orderId: row.orderId,
@@ -399,7 +544,20 @@ export async function getAdminTablesSnapshot(): Promise<AdminTablesSnapshot> {
   function mapSession(row: typeof tableSessions.$inferSelect): AdminTableSession {
     const items = itemsBySession.get(row.id) ?? [];
     const kitchenTickets = ticketsBySession.get(row.id) ?? [];
+    const payments = paymentsBySession.get(row.id) ?? [];
     const subtotalInKurus = items.reduce((sum, item) => sum + item.lineTotalInKurus, 0);
+    const paidItemsGross = items.reduce(
+      (sum, item) => sum + item.paidQuantity * item.unitPriceInKurus,
+      0,
+    );
+    const rawSettled = Math.max(row.settledKurus ?? 0, paidItemsGross);
+    const settledInKurus =
+      row.status === "closed"
+        ? subtotalInKurus
+        : Math.min(subtotalInKurus, Math.max(0, rawSettled));
+    const remainingInKurus =
+      row.status === "closed" ? 0 : Math.max(0, subtotalInKurus - settledInKurus);
+
     return {
       id: row.id,
       tableId: row.tableId,
@@ -411,10 +569,13 @@ export async function getAdminTablesSnapshot(): Promise<AdminTablesSnapshot> {
       paidCashInKurus: row.paidCashInKurus,
       paidCardInKurus: row.paidCardInKurus,
       discountInKurus: row.discountInKurus,
+      settledInKurus,
+      remainingInKurus,
       openedAt: row.openedAt.toISOString(),
       closedAt: row.closedAt ? row.closedAt.toISOString() : null,
       items,
       kitchenTickets,
+      payments,
       subtotalInKurus,
     };
   }
@@ -528,26 +689,25 @@ export async function getAdminTablesSnapshot(): Promise<AdminTablesSnapshot> {
     };
   });
 
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
+  const closedAgg = todayClosedAggregateRows[0];
+  let todayCashInKurus = Number(closedAgg?.cash ?? 0);
+  let todayCardInKurus = Number(closedAgg?.card ?? 0);
+  const todayClosedCount = Number(closedAgg?.closedCount ?? 0);
 
-  let todayCashInKurus = 0;
-  let todayCardInKurus = 0;
-  let todayClosedCount = 0;
-  for (const s of closedSessionRows) {
-    if (s.closedAt && s.closedAt >= todayStart) {
+  // Also include partial payments already collected today on still-open tables
+  for (const s of openSessionRows) {
+    if (s.updatedAt >= todayStart) {
       todayCashInKurus += s.paidCashInKurus;
       todayCardInKurus += s.paidCardInKurus;
-      todayClosedCount += 1;
     }
   }
 
   const diningTables = tables.filter((t) => t.code !== "KASA");
   const openTables = diningTables.filter((t) => t.activeSession !== null || t.onlineOrders.length > 0).length;
   const openTotalInKurus = tables.reduce((sum, t) => {
-    const posTotal = t.activeSession?.subtotalInKurus ?? 0;
+    const posRemaining = t.activeSession?.remainingInKurus ?? 0;
     const qrTotal = t.onlineOrders.reduce((s, o) => s + o.totalInKurus, 0);
-    return sum + posTotal + qrTotal;
+    return sum + posRemaining + qrTotal;
   }, 0);
 
   return {

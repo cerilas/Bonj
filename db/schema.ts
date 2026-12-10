@@ -507,6 +507,7 @@ export const tableSessions = pgTable(
     paidCashInKurus: integer("paid_cash_in_kurus").notNull().default(0),
     paidCardInKurus: integer("paid_card_in_kurus").notNull().default(0),
     discountInKurus: integer("discount_in_kurus").notNull().default(0),
+    settledKurus: integer("settled_kurus").notNull().default(0),
     openedAt: timestamp("opened_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -536,6 +537,7 @@ export const tableSessionItems = pgTable(
     productName: varchar("product_name", { length: 120 }).notNull(),
     unitPriceInKurus: integer("unit_price_in_kurus").notNull(),
     quantity: integer("quantity").notNull().default(1),
+    paidQuantity: integer("paid_quantity").notNull().default(0),
     kitchenSentQuantity: integer("kitchen_sent_quantity").notNull().default(0),
     note: varchar("note", { length: 180 }),
     source: varchar("source", { length: 20 }).notNull().default("pos"),
@@ -643,6 +645,36 @@ export const tableKitchenTickets = pgTable(
   (table) => [
     index("table_kitchen_tickets_session_idx").on(table.sessionId, table.id),
     index("table_kitchen_tickets_table_idx").on(table.tableId, table.createdAt),
+  ],
+);
+
+export const tableSessionPayments = pgTable(
+  "table_session_payments",
+  {
+    id: serial("id").primaryKey(),
+    tableId: integer("table_id")
+      .notNull()
+      .references(() => cafeTables.id, { onDelete: "cascade" }),
+    sessionId: integer("session_id")
+      .notNull()
+      .references(() => tableSessions.id, { onDelete: "cascade" }),
+    paymentNumber: integer("payment_number").notNull().default(1),
+    paymentMode: varchar("payment_mode", { length: 20 }).notNull().default("items"),
+    paymentMethod: varchar("payment_method", { length: 24 }).notNull(),
+    grossAmountInKurus: integer("gross_amount_in_kurus").notNull().default(0),
+    discountInKurus: integer("discount_in_kurus").notNull().default(0),
+    netAmountInKurus: integer("net_amount_in_kurus").notNull().default(0),
+    paidCashInKurus: integer("paid_cash_in_kurus").notNull().default(0),
+    paidCardInKurus: integer("paid_card_in_kurus").notNull().default(0),
+    actorName: varchar("actor_name", { length: 120 }).notNull().default("Kasa"),
+    itemsJson: text("items_json"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("table_session_payments_session_idx").on(table.sessionId, table.id),
+    index("table_session_payments_created_idx").on(table.createdAt),
   ],
 );
 
