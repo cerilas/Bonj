@@ -6,11 +6,17 @@ import { notFound } from "next/navigation";
 import { getLegalContent } from "./content";
 
 const legalTitles: Record<string, string> = {
-  "kvkk-aydinlatma-metni": "KVKK Aydınlatma Metni",
   "gizlilik-politikasi": "Gizlilik Politikası",
-  "cerez-politikasi": "Çerez Politikası",
+  "kvkk-aydinlatma-metni": "KVKK Aydınlatma Metni",
+  "uyelik-ve-kullanici-sozlesmesi": "Üyelik ve Kullanıcı Sözleşmesi",
   "mesafeli-satis-sozlesmesi": "Mesafeli Satış Sözleşmesi",
-  "iptal-ve-iade-kosullari": "İptal ve İade Koşulları",
+  "on-bilgilendirme-formu": "Ön Bilgilendirme Formu",
+  "iptal-ve-iade-politikasi": "İptal ve İade Politikası",
+  "iptal-ve-iade-kosullari": "İptal ve İade Politikası",
+  "teslimat-kosullari": "Teslimat Koşulları",
+  "personel-kullanim-sozlesmesi": "Personel Kullanım Sözleşmesi",
+  "personel-kvkk-aydinlatma-metni": "Personel KVKK Aydınlatma Metni",
+  "cerez-politikasi": "Çerez Politikası",
   "kullanim-kosullari": "Kullanım Koşulları",
 };
 
@@ -55,7 +61,7 @@ export default async function LegalPage({ params }: Props) {
         <div style={{ marginBottom: '40px' }}>
           <span style={{ fontSize: '11px', fontWeight: 600, letterSpacing: '0.1em', opacity: 0.6 }}>YASAL METİNLER</span>
           <h1 style={{ fontSize: '2.5rem', fontWeight: 700, marginTop: '8px', marginBottom: '24px', letterSpacing: '-0.03em' }}>{title}</h1>
-          <hr style={{ borderTop: '1px solid rgba(0,0,0,0.1)' }} />
+          <hr style={{ border: 0, borderTop: '1px solid currentColor', opacity: 0.14 }} />
         </div>
         
         <div style={{ fontSize: '16px', lineHeight: 1.6, opacity: 0.9 }}>

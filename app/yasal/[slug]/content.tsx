@@ -1,19 +1,19 @@
 import React from 'react';
 
 const COMPANY_NAME = "Fadile Bahar Çolak (BONJ CAKE STORY)";
-const BRAND_NAME = "Bonj Cake Story";
+const BRAND_NAME = "Bonj - Bahar Çolak";
 const VKN = "11144262360";
-const ADDRESS = "Osmangazi, Ahmet Şireci Blv. Riva Apt. No: 18/I-E, 27000 Şehitkamil/Gaziantep";
+const ADDRESS = "15 Temmuz, 148045 Nolu Sokak No:19, 27000 Şehitkamil/Gaziantep";
 const PHONE = "0507 644 79 85";
 const EMAIL = "iletisim@bonjcakestory.com";
 const WEBSITE = "www.bonjcakestory.com";
 
 const sectionStyle = { marginBottom: '2rem' };
-const h2Style = { fontSize: '1.25rem', fontWeight: 600, marginBottom: '1rem', color: '#111827', marginTop: '1.5rem' };
-const h3Style = { fontSize: '1.1rem', fontWeight: 600, marginBottom: '0.75rem', color: '#111827', marginTop: '1rem' };
-const pStyle = { marginBottom: '1rem', color: '#374151', lineHeight: 1.7 };
-const listStyle = { listStyleType: 'disc', paddingLeft: '1.5rem', marginBottom: '1rem', color: '#374151', lineHeight: 1.7 };
-const strongStyle = { fontWeight: 600, color: '#111827' };
+const h2Style = { fontSize: '1.25rem', fontWeight: 600, marginBottom: '1rem', color: 'inherit', marginTop: '1.5rem' };
+const h3Style = { fontSize: '1.1rem', fontWeight: 600, marginBottom: '0.75rem', color: 'inherit', marginTop: '1rem' };
+const pStyle = { marginBottom: '1rem', color: 'inherit', opacity: 0.86, lineHeight: 1.7 };
+const listStyle = { listStyleType: 'disc', paddingLeft: '1.5rem', marginBottom: '1rem', color: 'inherit', opacity: 0.86, lineHeight: 1.7 };
+const strongStyle = { fontWeight: 600, color: 'inherit', opacity: 1 };
 
 export function getLegalContent(slug: string) {
   switch (slug) {
@@ -171,7 +171,7 @@ export function getLegalContent(slug: string) {
 
             <h3 style={h3Style}>Madde 2 - Sözleşmenin Konusu</h3>
             <p style={pStyle}>
-              İşbu sözleşmenin konusu, ALICI'nın SATICI'ya ait {WEBSITE} internet sitesinden elektronik ortamda siparişini verdiği, sitede nitelikleri ve satış fiyatı belirtilen ürünlerin (pasta, unlu mamul, catering hizmetleri, yiyecek, içecek vb.) satışı ve teslimi ile ilgili olarak 6502 sayılı Tüketicinin Korunması Hakkında Kanun ve 29188 sayılı Mesafeli Sözleşmeler Yönetmeliği hükümleri gereğince tarafların hak ve yükümlülüklerinin saptanmasıdır.
+              İşbu sözleşmenin konusu, ALICI&apos;nın SATICI&apos;ya ait {WEBSITE} internet sitesinden elektronik ortamda siparişini verdiği, sitede nitelikleri ve satış fiyatı belirtilen ürünlerin (pasta, unlu mamul, catering hizmetleri, yiyecek, içecek vb.) satışı ve teslimi ile ilgili olarak 6502 sayılı Tüketicinin Korunması Hakkında Kanun ve 29188 sayılı Mesafeli Sözleşmeler Yönetmeliği hükümleri gereğince tarafların hak ve yükümlülüklerinin saptanmasıdır.
             </p>
 
             <h3 style={h3Style}>Madde 3 - Ürün Özellikleri ve Fiyat</h3>
@@ -181,31 +181,32 @@ export function getLegalContent(slug: string) {
 
             <h3 style={h3Style}>Madde 4 - Ödeme ve Teslimat Koşulları</h3>
             <p style={pStyle}>
-              4.1. ALICI, sipariş bedelini kredi kartı, banka kartı veya SATICI'nın sunduğu diğer elektronik ödeme yöntemleri (Sanal POS) aracılığıyla peşin olarak öder.<br/>
+              4.1. ALICI, sipariş bedelini kredi kartı, banka kartı veya SATICI&apos;nın sunduğu diğer elektronik ödeme yöntemleri (Sanal POS) aracılığıyla peşin olarak öder.<br/>
               4.2. Siparişe konu ürün, gıda maddesi niteliğinde olduğu için sipariş aşamasında ALICI tarafından seçilen gün ve saat diliminde kurye ile belirtilen adrese veya mağazadan teslim alınmak üzere hazırlanır.<br/>
-              4.3. ALICI'nın teslimat adresinde bulunmaması durumunda SATICI edimini tam ve eksiksiz olarak yerine getirmiş kabul edilecektir. Gıda ürünlerinin doğası gereği, ALICI adresinde bulunmadığı için teslim edilemeyen ürünlerin bozulmasından veya iade edilmesinden SATICI sorumlu tutulamaz.
+              4.3. ALICI&apos;nın teslimat adresinde bulunmaması durumunda SATICI edimini tam ve eksiksiz olarak yerine getirmiş kabul edilecektir. Gıda ürünlerinin doğası gereği, ALICI adresinde bulunmadığı için teslim edilemeyen ürünlerin bozulmasından veya iade edilmesinden SATICI sorumlu tutulamaz.
             </p>
 
             <h3 style={h3Style}>Madde 5 - Cayma Hakkı ve Cayma Hakkının Kullanılamayacağı Haller</h3>
             <p style={pStyle}>
-              5.1. Mesafeli Sözleşmeler Yönetmeliği’nin 15. maddesi 1. fıkrasının (c) bendi uyarınca; <span style={strongStyle}>"Çabuk bozulabilen veya son kullanma tarihi geçebilecek malların teslimine ilişkin sözleşmelerde" CAYMA HAKKI KULLANILAMAZ.</span><br/>
-              5.2. SATICI'nın ürettiği pasta, tatlı, catering, yiyecek ve içeceklerin tamamı çabuk bozulabilen, kişiye/siparişe özel anlık hazırlanan gıda ürünleri statüsünde olduğundan, sipariş onayı sonrasında yasal cayma hakkı bulunmamaktadır.<br/>
+              5.1. Mesafeli Sözleşmeler Yönetmeliği’nin 15. maddesi 1. fıkrasının (c) bendi uyarınca; <span style={strongStyle}>&ldquo;Çabuk bozulabilen veya son kullanma tarihi geçebilecek malların teslimine ilişkin sözleşmelerde&rdquo; CAYMA HAKKI KULLANILAMAZ.</span><br/>
+              5.2. SATICI&apos;nın ürettiği pasta, tatlı, catering, yiyecek ve içeceklerin tamamı çabuk bozulabilen, kişiye/siparişe özel anlık hazırlanan gıda ürünleri statüsünde olduğundan, sipariş onayı sonrasında yasal cayma hakkı bulunmamaktadır.<br/>
               5.3. Özel tasarım, kişiselleştirilmiş pasta siparişlerinde (isim yazılı vb.) üretime başlandıktan sonra koşulsuz iptal yapılamaz.
             </p>
 
             <h3 style={h3Style}>Madde 6 - Uyuşmazlıkların Çözümü</h3>
             <p style={pStyle}>
-              İşbu sözleşmenin uygulanmasında, Ticaret Bakanlığı'nca ilan edilen değere kadar ALICI'nın yerleşim yerindeki veya SATICI'nın yerleşim yerindeki Tüketici Hakem Heyetleri ile Tüketici Mahkemeleri yetkilidir. İşbu sözleşme elektronik ortamda onaylandığı tarihte yürürlüğe girer.
+              İşbu sözleşmenin uygulanmasında, Ticaret Bakanlığı&apos;nca ilan edilen değere kadar ALICI&apos;nın yerleşim yerindeki veya SATICI&apos;nın yerleşim yerindeki Tüketici Hakem Heyetleri ile Tüketici Mahkemeleri yetkilidir. İşbu sözleşme elektronik ortamda onaylandığı tarihte yürürlüğe girer.
             </p>
           </section>
         </div>
       );
 
+    case 'iptal-ve-iade-politikasi':
     case 'iptal-ve-iade-kosullari':
       return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <section style={sectionStyle}>
-            <h2 style={h2Style}>İptal, İade ve Değişim Koşulları</h2>
+            <h2 style={h2Style}>İptal, İade ve Değişim Politikası</h2>
             
             <h3 style={h3Style}>1. İptal Koşulları</h3>
             <p style={pStyle}>
@@ -251,7 +252,7 @@ export function getLegalContent(slug: string) {
 
             <h3 style={h3Style}>1. Fikri Mülkiyet Hakları</h3>
             <p style={pStyle}>
-              Sitede yer alan tüm metinler, görseller, logolar, ürün fotoğrafları, grafikler, ses dosyaları, tasarımlar, yazılımlar ve ticari markaların ("İçerik") fikri mülkiyet hakları {COMPANY_NAME}'ye aittir veya lisanslı olarak kullanılmaktadır. Önceden yazılı izin alınmaksızın site içeriğinin kısmen veya tamamen kopyalanması, çoğaltılması, dağıtılması, yayımlanması veya ticari amaçlarla kullanılması kesinlikle yasaktır ve hukuki yaptırımlara tabidir.
+              Sitede yer alan tüm metinler, görseller, logolar, ürün fotoğrafları, grafikler, ses dosyaları, tasarımlar, yazılımlar ve ticari markaların (&ldquo;İçerik&rdquo;) fikri mülkiyet hakları {COMPANY_NAME}&apos;ye aittir veya lisanslı olarak kullanılmaktadır. Önceden yazılı izin alınmaksızın site içeriğinin kısmen veya tamamen kopyalanması, çoğaltılması, dağıtılması, yayımlanması veya ticari amaçlarla kullanılması kesinlikle yasaktır ve hukuki yaptırımlara tabidir.
             </p>
 
             <h3 style={h3Style}>2. Kullanıcı Sorumlulukları</h3>
@@ -273,7 +274,201 @@ export function getLegalContent(slug: string) {
 
             <h3 style={h3Style}>5. Yetkili Mahkeme</h3>
             <p style={pStyle}>
-              İşbu Kullanım Koşulları'nın uygulanmasından veya yorumlanmasından doğacak her türlü ihtilafta Türk Hukuku uygulanacak olup, Gaziantep Mahkemeleri ve İcra Daireleri yetkilidir.
+              İşbu Kullanım Koşulları&apos;nın uygulanmasından veya yorumlanmasından doğacak her türlü ihtilafta Türk Hukuku uygulanacak olup, Gaziantep Mahkemeleri ve İcra Daireleri yetkilidir.
+            </p>
+          </section>
+        </div>
+      );
+
+    case 'uyelik-ve-kullanici-sozlesmesi':
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <section style={sectionStyle}>
+            <h2 style={h2Style}>Üyelik ve Kullanıcı Sözleşmesi</h2>
+            <p style={pStyle}>
+              İşbu Üyelik ve Kullanıcı Sözleşmesi, {COMPANY_NAME} (“{BRAND_NAME}”) tarafından sunulan web sitesi ({WEBSITE}) ve mobil uygulamalar üzerinden üyelik oluşturan veya hizmetlerden yararlanan Kullanıcı/Üye arasındaki hak ve yükümlülükleri düzenler.
+            </p>
+
+            <h3 style={h3Style}>1. Üyelik Oluşturma ve SMS Doğrulama</h3>
+            <ul style={listStyle}>
+              <li>Platforma üyelik; kullanıcının cep telefonu numarasını paylaşması ve SMS ile gönderilen tek kullanımlık doğrulama kodunu onaylaması ile gerçekleşir.</li>
+              <li>Üye, profilinde paylaştığı ad soyad, e-posta, cep telefonu ve teslimat adresi bilgilerinin doğru ve güncel olduğunu taahhüt eder.</li>
+              <li>18 yaşından küçük kişiler yasal temsilci onayı olmaksızın sipariş veya ödeme işlemi gerçekleştiremez.</li>
+            </ul>
+
+            <h3 style={h3Style}>2. Hesap Güvenliği ve Sorumluluk</h3>
+            <p style={pStyle}>
+              Üye, SMS doğrulama kodlarının ve oturum bilgilerinin üçüncü kişilerle paylaşılmamasından bizzat sorumludur. Yetkisiz erişim şüphesi halinde derhal <strong>{EMAIL}</strong> adresinden veya <strong>{PHONE}</strong> numaralı hattan bildirim yapılmalıdır.
+            </p>
+
+            <h3 style={h3Style}>3. Platform Kullanım Kuralları</h3>
+            <ul style={listStyle}>
+              <li>Üye; sipariş, QR masa siparişi, catering talebi ve adres kayıtlarında dürüstlük ve hukuka uygunluk ilkelerine uyacağını kabul eder.</li>
+              <li>Yanıltıcı, mükerrer veya kötü niyetli sipariş verilmesi ya da ödeme sistemlerinin suistimal edilmesi halinde {BRAND_NAME} üyeliği askıya alma veya sonlandırma hakkını saklı tutar.</li>
+              <li>Platformdaki tüm marka unsurları, menü görselleri ve yazılımlar {COMPANY_NAME} mülkiyetindedir.</li>
+            </ul>
+
+            <h3 style={h3Style}>4. Hesabın Kapatılması ve Yürürlük</h3>
+            <p style={pStyle}>
+              Üye dilediği zaman destek kanallarımız üzerinden hesabının silinmesini talep edebilir. Mevzuat gereği saklanması zorunlu fatura ve işlem kayıtları yasal süreler boyunca muhafaza edilir. İhtilaflarda Gaziantep Mahkemeleri ve İcra Daireleri yetkilidir.
+            </p>
+          </section>
+        </div>
+      );
+
+    case 'on-bilgilendirme-formu':
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <section style={sectionStyle}>
+            <h2 style={h2Style}>Mesafeli Satış Ön Bilgilendirme Formu</h2>
+            <p style={pStyle}>
+              İşbu Ön Bilgilendirme Formu, 6502 sayılı Tüketicinin Korunması Hakkında Kanun ve Mesafeli Sözleşmeler Yönetmeliği uyarınca, sipariş onayı ve ödeme öncesinde ALICI’nın bilgilendirilmesi amacıyla düzenlenmiştir.
+            </p>
+
+            <h3 style={h3Style}>1. Satıcı Bilgileri</h3>
+            <p style={pStyle}>
+              <span style={strongStyle}>Unvan:</span> {COMPANY_NAME}<br/>
+              <span style={strongStyle}>Adres:</span> {ADDRESS}<br/>
+              <span style={strongStyle}>Telefon:</span> {PHONE}<br/>
+              <span style={strongStyle}>VKN:</span> {VKN}<br/>
+              <span style={strongStyle}>E-posta:</span> {EMAIL}
+            </p>
+
+            <h3 style={h3Style}>2. Sözleşme Konusu Ürün ve Hizmetler</h3>
+            <p style={pStyle}>
+              Satışa konu ürünlerin adı, adedi, KDV dahil birim ve toplam satış bedeli ile ödeme yöntemi sipariş özet ekranında yer almaktadır. Tüm ürünler gıda ve kafe/pastane hizmeti kapsamında günlük taze hazırlanmaktadır.
+            </p>
+
+            <h3 style={h3Style}>3. Ödeme, Teslimat ve Masraflar</h3>
+            <ul style={listStyle}>
+              <li>Ödemeler 3D Secure güvenlik doğrulamalı Sanal POS altyapısı üzerinden banka veya kredi kartı ile tahsil edilir.</li>
+              <li>Teslimat seçimine göre ürün; restoranda masaya servis edilir, gel-al noktasından teslim alınır veya Gaziantep içi kurye ile alıcı adresine ulaştırılır.</li>
+              <li>Varsa teslimat ücreti ödeme öncesinde sipariş toplamında açıkça gösterilir.</li>
+            </ul>
+
+            <h3 style={h3Style}>4. Cayma Hakkının İstisnaları</h3>
+            <p style={pStyle}>
+              Mesafeli Sözleşmeler Yönetmeliği Madde 15/1-c uyarınca çabuk bozulabilen veya son kullanma tarihi geçebilecek gıda ürünleri ile sipariş üzerine anlık hazırlanan yiyecek ve içeceklerde cayma hakkı kullanılamaz. Kusurlu veya hasarlı teslimat durumlarında aynı gün destek hattımıza başvurularak telafi/iade talep edilebilir.
+            </p>
+
+            <h3 style={h3Style}>5. Şikayet ve İtiraz Mercileri</h3>
+            <p style={pStyle}>
+              Tüketici, sipariş ve hizmetlerle ilgili şikayetlerini {EMAIL} adresine veya {PHONE} hattına iletebilir; yasal uyuşmazlıklarda yerleşim yerindeki Tüketici Hakem Heyetleri ve Tüketici Mahkemelerine başvurabilir.
+            </p>
+          </section>
+        </div>
+      );
+
+    case 'teslimat-kosullari':
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <section style={sectionStyle}>
+            <h2 style={h2Style}>Teslimat Koşulları</h2>
+            <p style={pStyle}>
+              {BRAND_NAME}, siparişlerinizin tazeliğini ve formunu koruyarak size en hızlı şekilde ulaşması için üç farklı teslimat kanalı sunmaktadır.
+            </p>
+
+            <h3 style={h3Style}>1. Eve / Adrese Paket Teslimat</h3>
+            <ul style={listStyle}>
+              <li>Adrese teslimat yalnızca <strong>Gaziantep (Şehitkamil ve belirlenen servis bölgeleri)</strong> içerisinde aktif kurye ağımızla gerçekleştirilir.</li>
+              <li>Sipariş esnasında seçilen konum pini ve açık adres bilgileri esas alınır; hatalı adres veya alıcıya ulaşılamaması durumunda doğabilecek gecikmelerden SATICI sorumlu değildir.</li>
+              <li>Tahmini teslimat süresi yoğunluğa ve mesafeye göre ortalama 30–60 dakika aralığındadır.</li>
+            </ul>
+
+            <h3 style={h3Style}>2. Gel-Al (Mağazadan Teslim)</h3>
+            <p style={pStyle}>
+              Gel-al siparişlerinizde seçtiğiniz geliş saatine uygun olarak ürünleriniz taze hazırlanır ve <strong>{ADDRESS}</strong> adresindeki şubemizden elden teslim edilir.
+            </p>
+
+            <h3 style={h3Style}>3. Masaya QR Sipariş</h3>
+            <p style={pStyle}>
+              Şubemiz içerisindeyken masa numaranızı belirterek verdiğiniz siparişler doğrudan mutfak/tezgah ekibimize düşer ve kısa sürede masanıza servis edilir.
+            </p>
+
+            <h3 style={h3Style}>4. Teslimat Anında Kontrol</h3>
+            <p style={pStyle}>
+              Kurye ile teslim aldığınız paketleri teslim anında kontrol etmenizi rica ederiz. Taşıma kaynaklı belirgin ezilme, dökülme veya eksik ürün tespit edilirse ürünü teslim almayıp derhal {PHONE} numaralı hattımıza bildirmeniz halinde aynı gün içinde telafi sağlanır.
+            </p>
+          </section>
+        </div>
+      );
+
+    case 'personel-kullanim-sozlesmesi':
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <section style={sectionStyle}>
+            <h2 style={h2Style}>Personel Kullanım Sözleşmesi (Garson &amp; Salon Ekibi)</h2>
+            <p style={pStyle}>
+              İşbu Personel Kullanım Sözleşmesi, {COMPANY_NAME} (“İşveren / {BRAND_NAME}”) bünyesinde görev yapan ve masa POS, garson/komi sipariş ekranları ile mobil personel uygulamasını kullanan yetkili personelin (“Personel”) sistem kullanım kurallarını ve sorumluluklarını belirler.
+            </p>
+
+            <h3 style={h3Style}>1. Yetkili Erişim ve Hesap Güvenliği</h3>
+            <ul style={listStyle}>
+              <li>Personel hesabı (Garson / Komi) yalnızca işletme yönetimi tarafından aktif edilir ve giriş şifresi/kodu kişisel telefon numarasına tanımlanır.</li>
+              <li>Personel, kendisine tanımlanan giriş bilgilerini üçüncü kişilerle veya diğer personelle paylaşamaz; başka bir personelin oturumu üzerinden işlem yapamaz.</li>
+              <li>Görev değişikliği veya iş akdinin sona ermesi halinde sistem erişimi derhal kapatılır.</li>
+            </ul>
+
+            <h3 style={h3Style}>2. Masa, Adisyon ve Mutfak İşlemleri</h3>
+            <ul style={listStyle}>
+              <li>Masa açma, ürün ekleme, mutfağa fiş gönderme, müşteri notu iletme, masa taşıma ve adisyon güncelleme işlemlerinin tamamı sistemde zaman damgası ve personel adıyla kayıt altına alınır.</li>
+              <li>Personel, müşteri taleplerini ve alerjen/hazırlık notlarını eksiksiz ve doğru şekilde girmekle yükümlüdür.</li>
+              <li>Yetkisiz indirim, ikram, fiş silme veya kasa tutarsızlığı oluşturacak işlemler kesinlikle yasaktır.</li>
+            </ul>
+
+            <h3 style={h3Style}>3. Müşteri Verilerinin Gizliliği</h3>
+            <p style={pStyle}>
+              Personel, uygulama ve panel üzerinden görüntülediği müşteri isim, telefon, sipariş notu ve adres gibi kişisel verileri hiçbir şekilde kişisel cihazına kopyalayamaz, fotoğrafını çekemez ve iş amacı dışında kullanamaz.
+            </p>
+
+            <h3 style={h3Style}>4. Yaptırım ve Yetkili Mahkeme</h3>
+            <p style={pStyle}>
+              İşbu kurallara aykırı davranışlar iş sözleşmesi ve 4857 sayılı İş Kanunu kapsamında disiplin ve hukuki sorumluluk doğurur. İhtilaflarda Gaziantep Mahkemeleri yetkilidir.
+            </p>
+          </section>
+        </div>
+      );
+
+    case 'personel-kvkk-aydinlatma-metni':
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <section style={sectionStyle}>
+            <h2 style={h2Style}>Personel KVKK Aydınlatma Metni</h2>
+            <p style={pStyle}>
+              İşbu Aydınlatma Metni, 6698 sayılı Kişisel Verilerin Korunması Kanunu (“KVKK”) uyarınca, veri sorumlusu sıfatıyla <span style={strongStyle}>{COMPANY_NAME}</span> (“Şirket” veya “{BRAND_NAME}”) tarafından, salon ekibi (Garson, Komi, Kasa/Yönetici) personelimizin dijital POS ve mobil garson paneli kullanımı kapsamında işlenen kişisel verilerine ilişkin bilgilendirme amacıyla hazırlanmıştır.
+            </p>
+
+            <h3 style={h3Style}>1. Veri Sorumlusu</h3>
+            <p style={pStyle}>
+              <span style={strongStyle}>Unvan:</span> {COMPANY_NAME}<br/>
+              <span style={strongStyle}>Adres:</span> {ADDRESS}<br/>
+              <span style={strongStyle}>E-posta:</span> {EMAIL}
+            </p>
+
+            <h3 style={h3Style}>2. İşlenen Personel Kişisel Verileri</h3>
+            <ul style={listStyle}>
+              <li><span style={strongStyle}>Kimlik ve İletişim Verileri:</span> Ad, soyad, görev unvanı (Garson / Komi), cep telefonu numarası.</li>
+              <li><span style={strongStyle}>İşlem Güvenliği ve Log Verileri:</span> Oturum açma/kapama zamanları, masa açma/kapama, ürün ekleme, mutfak fişi gönderimi ve adisyon işlem geçmişi kayıtları.</li>
+            </ul>
+
+            <h3 style={h3Style}>3. Kişisel Verilerin İşlenme Amaçları ve Hukuki Sebepleri</h3>
+            <p style={pStyle}>
+              Toplanan veriler; iş sözleşmesinin kurulması ve ifası (KVKK m. 5/2-c), işyerinde operasyonel güvenliğin ve kasa/sipariş denetiminin sağlanması (meşru menfaat, KVKK m. 5/2-f) ve yasal yükümlülüklerin yerine getirilmesi (KVKK m. 5/2-ç) hukuki sebepleriyle işlenmektedir.
+            </p>
+            <ul style={listStyle}>
+              <li>Personel kimlik doğrulaması ve yetkilendirme süreçlerinin yürütülmesi,</li>
+              <li>SMS ile giriş şifresi/kodu ve operasyon bildirimlerinin iletilmesi,</li>
+              <li>Sipariş, mutfak hazırlığı ve kasa tahsilat süreçlerinin şeffaf biçimde takip edilmesi.</li>
+            </ul>
+
+            <h3 style={h3Style}>4. Verilerin Aktarımı ve Saklama Süresi</h3>
+            <p style={pStyle}>
+              Personel iletişim ve işlem kayıtları; SMS gönderim hizmeti altyapısı (Cerilas SMS) ve yetkili kamu kurumlarının hukuki talepleri dışında üçüncü taraflarla paylaşılmaz. İşlem logları operasyonel gereklilik süresince, özlük ve yasal yükümlülüklere tabi kayıtlar ise ilgili mevzuatta öngörülen süreler boyunca muhafaza edilir.
+            </p>
+
+            <h3 style={h3Style}>5. KVKK Madde 11 Kapsamındaki Haklarınız</h3>
+            <p style={pStyle}>
+              Personelimiz; kişisel verilerinin işlenip işlenmediğini öğrenme, düzeltilmesini, silinmesini veya işleme amaçları hakkında bilgi verilmesini talep etme haklarını <strong>{EMAIL}</strong> adresi üzerinden veri sorumlusuna başvurarak kullanabilir.
             </p>
           </section>
         </div>

@@ -11,8 +11,7 @@ import { UiIcon } from "./UiIcon";
 
 type Filter = "all" | MenuCategory;
 
-const mapsUrl =
-  "https://www.google.com/maps/search/?api=1&query=Bonj%20Cake%20Story%20Gaziantep";
+const mapsUrl = "https://maps.app.goo.gl/zGng6AQrbFTsMjuQ7";
 const instagramUrl = "https://www.instagram.com/bonjcakestory/";
 
 function TiltCard({ children }: { children: React.ReactNode }) {

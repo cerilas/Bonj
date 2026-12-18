@@ -6,11 +6,10 @@ import { BrandLogo } from "./BrandLogo";
 import { InstagramIcon } from "./InstagramIcon";
 import { UiIcon } from "./UiIcon";
 
-const mapsUrl =
-  "https://www.google.com/maps/place//data=!4m2!3m1!1s0x1531e1303b6f3d83:0x2d766629ff77a0b9?sa=X&ved=1t:8290&ictx=111";
+const mapsUrl = "https://maps.app.goo.gl/zGng6AQrbFTsMjuQ7";
 
 const mapsEmbedUrl =
-  "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3183.701471761587!2d37.328191499999996!3d37.0645966!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x1531e1303b6f3d83%3A0x2d766629ff77a0b9!2sBonj%20Cake%20Story!5e0!3m2!1str!2str!4v1784531620012!5m2!1str!2str";
+  "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3183.7!2d37.3215849!3d37.0568173!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x1531e5eae4d63fa7%3A0xe6278ba63ac6e8b3!2sBonj%20-%20Bahar%20%C3%87olak!5e0!3m2!1str!2str!4v1734550000000!5m2!1str!2str";
 
 const instagramUrl = "https://www.instagram.com/bonjcakestory/";
 
@@ -25,12 +24,16 @@ const menuLinks = [
 ] as const;
 
 const legalLinks = [
-  ["KVKK Aydınlatma Metni", "/yasal/kvkk-aydinlatma-metni"],
   ["Gizlilik Politikası", "/yasal/gizlilik-politikasi"],
-  ["Çerez Politikası", "/yasal/cerez-politikasi"],
+  ["KVKK Aydınlatma Metni", "/yasal/kvkk-aydinlatma-metni"],
+  ["Üyelik ve Kullanıcı Sözleşmesi", "/yasal/uyelik-ve-kullanici-sozlesmesi"],
   ["Mesafeli Satış Sözleşmesi", "/yasal/mesafeli-satis-sozlesmesi"],
-  ["İptal ve İade Koşulları", "/yasal/iptal-ve-iade-kosullari"],
-  ["Kullanım Koşulları", "/yasal/kullanim-kosullari"],
+  ["Ön Bilgilendirme Formu", "/yasal/on-bilgilendirme-formu"],
+  ["İptal ve İade Politikası", "/yasal/iptal-ve-iade-politikasi"],
+  ["Teslimat Koşulları", "/yasal/teslimat-kosullari"],
+  ["Personel Kullanım Sözleşmesi", "/yasal/personel-kullanim-sozlesmesi"],
+  ["Personel KVKK Aydınlatma Metni", "/yasal/personel-kvkk-aydinlatma-metni"],
+  ["Çerez Politikası", "/yasal/cerez-politikasi"],
 ] as const;
 
 const discoveryLinks = [
@@ -93,7 +96,7 @@ export function PublicFooter() {
             <h2 id="public-location-title">Bizi bul.</h2>
           </div>
           <div className="public-location-address">
-            <p>Osmangazi, Ahmet Şireci Blv.<br />Riva Apt. No: 18/I-E, Şehitkamil</p>
+            <p><strong>Bonj - Bahar Çolak</strong><br />15 Temmuz, 148045 Nolu Sokak No:19<br />27000 Şehitkamil/Gaziantep</p>
             <a href={mapsUrl} target="_blank" rel="noreferrer">Yol tarifi al <i aria-hidden="true"><UiIcon name="arrow-up-right" /></i></a>
           </div>
         </div>
@@ -101,7 +104,7 @@ export function PublicFooter() {
         <div className="public-location-map">
           <iframe
             src={mapsEmbedUrl}
-            title="Bonj Cake Story Google Maps konumu"
+            title="Bonj - Bahar Çolak Google Maps konumu"
             allowFullScreen
             loading="lazy"
             referrerPolicy="strict-origin-when-cross-origin"
@@ -116,7 +119,7 @@ export function PublicFooter() {
           <Link href="/" aria-label="Bonj Cake Story ana sayfa"><BrandLogo className="public-footer-logo" alt="" /></Link>
           <p>Gaziantep’te cheesecake, güçlü kahve, gün boyu brunch ve özenli tatlı ritüelleri.</p>
           <a className="public-footer-address" href={mapsUrl} target="_blank" rel="noreferrer">
-            Osmangazi, Ahmet Şireci Blv. Riva Apt. No: 18/I-E, 27000 Şehitkamil/Gaziantep <i aria-hidden="true"><UiIcon name="arrow-up-right" /></i>
+            Bonj - Bahar Çolak · 15 Temmuz, 148045 Nolu Sokak No:19, 27000 Şehitkamil/Gaziantep <i aria-hidden="true"><UiIcon name="arrow-up-right" /></i>
           </a>
           <a className="public-footer-phone" href="tel:+9050764477985">0507 644 79 85</a>
           <a className="public-footer-instagram" href={instagramUrl} target="_blank" rel="noreferrer" aria-label="Bonj Cake Story Instagram hesabı">

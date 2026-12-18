@@ -2,6 +2,11 @@ import { and, desc, eq, gt, gte } from "drizzle-orm";
 import { getDb } from "@/db";
 import { userOtps, users } from "@/db/schema";
 import { isCerilasSmsConfigured, normalizeSmsPhone, sendCerilasSms } from "@/lib/cerilas-sms";
+import {
+  ensureDemoCustomerAccount,
+  getDemoCustomerOtp,
+  isDemoCustomerPhone,
+} from "@/lib/demo-accounts";
 import { createUserSession } from "@/lib/user-auth";
 
 export const OTP_VALIDITY_MS = 5 * 60 * 1000; // 5 minutes
@@ -10,6 +15,19 @@ export const OTP_COOLDOWN_MS = 60 * 1000; // 1 minute cooldown between requests
 export async function requestUserOtp(rawPhone: string) {
   const normalizedPhone = normalizeSmsPhone(rawPhone);
   const db = getDb();
+
+  // Store-review demo customer account bypasses SMS delivery and cooldown
+  if (isDemoCustomerPhone(normalizedPhone)) {
+    const demoUser = await ensureDemoCustomerAccount();
+    return {
+      ok: true,
+      phone: normalizedPhone,
+      isNewUser: false,
+      existingName: demoUser.fullName ?? null,
+      smsSent: false,
+      isDemoAccount: true,
+    };
+  }
 
   // Check cooldown
   const oneMinuteAgo = new Date(Date.now() - OTP_COOLDOWN_MS);
@@ -88,6 +106,7 @@ export async function requestUserOtp(rawPhone: string) {
     isNewUser,
     existingName: existingUser?.fullName ?? null,
     smsSent,
+    isDemoAccount: false,
   };
 }
 
@@ -101,6 +120,24 @@ export async function verifyUserOtp(
 
   if (!cleanCode || cleanCode.length !== 6) {
     throw new Error("Lütfen 6 haneli doğrulama kodunu eksiksiz girin.");
+  }
+
+  // Store-review demo customer account accepts the fixed verification code directly without SMS
+  if (isDemoCustomerPhone(normalizedPhone)) {
+    if (cleanCode !== getDemoCustomerOtp()) {
+      throw new Error("Girdiğiniz doğrulama kodu hatalı.");
+    }
+    const demoUser = await ensureDemoCustomerAccount();
+    await createUserSession(demoUser.id);
+    return {
+      ok: true,
+      user: {
+        id: demoUser.id,
+        phone: demoUser.phone,
+        fullName: demoUser.fullName,
+        email: demoUser.email,
+      },
+    };
   }
 
   const db = getDb();

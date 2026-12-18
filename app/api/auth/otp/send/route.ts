@@ -16,12 +16,15 @@ export async function POST(request: Request) {
     const result = await requestUserOtp(phone);
     return NextResponse.json({
       ok: true,
-      message: result.isNewUser
-        ? "Yeni üyelik için doğrulama kodu telefonunuza gönderildi."
-        : "Giriş doğrulama kodunuz telefonunuza gönderildi.",
+      message: result.isDemoAccount
+        ? "Demo müşteri hesabı için sabit doğrulama kodunu girebilirsiniz."
+        : result.isNewUser
+          ? "Yeni üyelik için doğrulama kodu telefonunuza gönderildi."
+          : "Giriş doğrulama kodunuz telefonunuza gönderildi.",
       phone: result.phone,
       isNewUser: result.isNewUser,
       existingName: result.existingName,
+      isDemoAccount: result.isDemoAccount,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Doğrulama kodu gönderilemedi.";

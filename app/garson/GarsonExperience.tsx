@@ -89,10 +89,10 @@ export function GarsonExperience({ initialStaff }: { initialStaff: StaffIdentity
               />
             </label>
             <label>
-              <span>Şifre</span>
+              <span>Şifre veya Doğrulama Kodu</span>
               <input
                 type="password"
-                placeholder="SMS ile gelen şifre"
+                placeholder="Şifre veya SMS kodu"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required

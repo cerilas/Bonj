@@ -328,7 +328,7 @@ export function MenuExperience({ items }: { items: MenuItem[] }) {
             <BrandLogo className="qr-menu-footer-logo bonj-brand-logo--light" />
           </div>
           <p>
-            bonj cake story · Osmangazi, Ahmet Şireci Blv. Riva Apt. No: 18/I-E, Şehitkamil / Gaziantep.
+            Bonj - Bahar Çolak · 15 Temmuz, 148045 Nolu Sokak No:19, 27000 Şehitkamil / Gaziantep.
           </p>
           <Link href="/">Ana sayfaya dön</Link>
         </footer>
