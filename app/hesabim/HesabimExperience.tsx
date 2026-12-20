@@ -7,6 +7,7 @@ import { APIProvider, Map, useMap } from "@vis.gl/react-google-maps";
 import { AuthModal } from "../components/AuthModal";
 import { UiIcon } from "../components/UiIcon";
 import { useUser } from "@/lib/use-user";
+import { BONJ_STORE_COORDS } from "@/lib/delivery-zone";
 
 function MapController({ onReady }: { onReady: (map: google.maps.Map | null) => void }) {
   const map = useMap();
@@ -16,7 +17,7 @@ function MapController({ onReady }: { onReady: (map: google.maps.Map | null) => 
   return null;
 }
 
-const GAZIANTEP_CENTER = { lat: 37.0662, lng: 37.3833 };
+const GAZIANTEP_CENTER = { lat: BONJ_STORE_COORDS.lat, lng: BONJ_STORE_COORDS.lng };
 
 const GAZIANTEP_DISTRICTS = [
   "Şahinbey",
@@ -151,6 +152,11 @@ export function HesabimExperience({ googleMapsApiKey = "" }: { googleMapsApiKey?
   // Orders state
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
+
+  // Account deletion state
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState("");
 
   const requestUserLocation = useCallback((autoFill = false) => {
     if (typeof window === "undefined" || !navigator.geolocation) return;
@@ -368,6 +374,26 @@ export function HesabimExperience({ googleMapsApiKey = "" }: { googleMapsApiKey?
     }
   }
 
+  async function handleDeleteAccount() {
+    if (deletingAccount) return;
+    setDeletingAccount(true);
+    setDeleteAccountError("");
+    try {
+      const res = await fetch("/api/user/account", { method: "DELETE" });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || "Hesabınız silinemedi. Lütfen tekrar deneyin.");
+      }
+      setDeleteConfirmOpen(false);
+      await logout();
+      router.push("/");
+    } catch (err) {
+      setDeleteAccountError(err instanceof Error ? err.message : "Hesap silinemedi.");
+    } finally {
+      setDeletingAccount(false);
+    }
+  }
+
   const geocodeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const reverseGeocode = useCallback((lat: number, lng: number) => {
@@ -569,6 +595,26 @@ export function HesabimExperience({ googleMapsApiKey = "" }: { googleMapsApiKey?
                 {profileSaving ? "Kaydediliyor..." : "Bilgilerimi Güncelle"}
               </button>
             </form>
+
+            <div className="bonj-danger-zone">
+              <div className="bonj-danger-zone-copy">
+                <strong>Hesabı Kalıcı Olarak Sil</strong>
+                <p>
+                  Hesabınızı sildiğinizde kayıtlı adresleriniz, profil bilgileriniz ve aktif oturumlarınız
+                  kalıcı olarak kaldırılır. Bu işlem geri alınamaz.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="bonj-danger-btn"
+                onClick={() => {
+                  setDeleteAccountError("");
+                  setDeleteConfirmOpen(true);
+                }}
+              >
+                Hesabımı Sil
+              </button>
+            </div>
           </section>
         )}
 
@@ -954,6 +1000,46 @@ export function HesabimExperience({ googleMapsApiKey = "" }: { googleMapsApiKey?
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {deleteConfirmOpen && (
+        <div
+          className="bonj-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-account-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingAccount) setDeleteConfirmOpen(false);
+          }}
+        >
+          <div className="bonj-delete-modal-card">
+            <span className="bonj-auth-kicker">HESAP SİLME ONAYI</span>
+            <h3 id="delete-account-title">Hesabınızı kalıcı olarak silmek istiyor musunuz?</h3>
+            <p>
+              Bu işlemle birlikte profil bilgileriniz, kayıtlı tüm Gaziantep teslimat adresleriniz
+              ve açık oturumlarınız kalıcı olarak silinecektir.
+            </p>
+            {deleteAccountError && <div className="bonj-auth-error">{deleteAccountError}</div>}
+            <div className="bonj-modal-footer">
+              <button
+                type="button"
+                className="bonj-cancel-btn"
+                disabled={deletingAccount}
+                onClick={() => setDeleteConfirmOpen(false)}
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                className="bonj-danger-btn is-solid"
+                disabled={deletingAccount}
+                onClick={() => void handleDeleteAccount()}
+              >
+                {deletingAccount ? "Hesap Siliniyor…" : "Evet, Hesabımı Sil"}
+              </button>
+            </div>
           </div>
         </div>
       )}

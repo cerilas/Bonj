@@ -17,6 +17,12 @@ import { BrandLogo } from "../components/BrandLogo";
 import { TouchDateTimePicker } from "../components/TouchDateTimePicker";
 import { UiIcon } from "../components/UiIcon";
 import { useUser } from "@/lib/use-user";
+import {
+  BONJ_STORE_COORDS,
+  calculateHaversineDistanceMeters,
+  formatDistanceTr,
+  type StoreOrderSettings,
+} from "@/lib/delivery-zone";
 import { AuthModal } from "../components/AuthModal";
 
 type Fulfillment = "table" | "pickup" | "delivery";
@@ -112,14 +118,40 @@ export function CartExperience({ googleMapsApiKey = "" }: { googleMapsApiKey?: s
     }
   }, [isLoggedIn, address, applySavedAddress]);
 
-  // Map state - Default center Gaziantep
-  const [mapCenter] = useState({ lat: 37.0662, lng: 37.3833 });
+  // Map state - Default center Bonj - Bahar Çolak (15 Temmuz, Şehitkamil)
+  const [mapCenter] = useState<{ lat: number; lng: number }>({
+    lat: BONJ_STORE_COORDS.lat,
+    lng: BONJ_STORE_COORDS.lng,
+  });
   const [pinLocation, setPinLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [orderSettings, setOrderSettings] = useState<StoreOrderSettings>({
+    deliveryEnabled: true,
+    deliveryClosedMessage: null,
+    deliveryRadiusMeters: 5000,
+    storeLocation: { lat: BONJ_STORE_COORDS.lat, lng: BONJ_STORE_COORDS.lng },
+  });
   const [isGeocoding, setIsGeocoding] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const mapRef = useRef<google.maps.Map | null>(null);
   const onMapReady = useCallback((map: google.maps.Map | null) => {
     mapRef.current = map;
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/orders/settings", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: StoreOrderSettings | null) => {
+        if (!active || !data) return;
+        setOrderSettings(data);
+        if (!data.deliveryEnabled) {
+          setFulfillment((curr) => (curr === "delivery" ? "table" : curr));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   const searchParams = useSearchParams();
@@ -221,8 +253,37 @@ export function CartExperience({ googleMapsApiKey = "" }: { googleMapsApiKey?: s
     ? pickupWindow.earliest.slice(11, 16)
     : undefined;
 
+  const deliveryDistanceMeters =
+    fulfillment === "delivery" && pinLocation
+      ? calculateHaversineDistanceMeters(
+          orderSettings.storeLocation.lat,
+          orderSettings.storeLocation.lng,
+          pinLocation.lat,
+          pinLocation.lng,
+        )
+      : null;
+
+  const isOutOfDeliveryZone =
+    fulfillment === "delivery" &&
+    orderSettings.deliveryRadiusMeters > 0 &&
+    deliveryDistanceMeters !== null &&
+    deliveryDistanceMeters > orderSettings.deliveryRadiusMeters;
+
   async function submitOrder(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (fulfillment === "delivery" && !orderSettings.deliveryEnabled) {
+      setError(
+        orderSettings.deliveryClosedMessage ||
+          "Adrese (Bonj dışına) siparişler şu anda yönetici tarafından geçici olarak kapatılmıştır.",
+      );
+      return;
+    }
+    if (isOutOfDeliveryZone && deliveryDistanceMeters !== null) {
+      setError(
+        `Seçtiğiniz teslimat konumu mağazamıza ${formatDistanceTr(deliveryDistanceMeters)} uzaklıktadır. Kurye teslimat menzilimiz ${formatDistanceTr(orderSettings.deliveryRadiusMeters)} ile sınırlıdır.`,
+      );
+      return;
+    }
     setSending(true);
     setError("");
     const form = new FormData(event.currentTarget);
@@ -240,6 +301,8 @@ export function CartExperience({ googleMapsApiKey = "" }: { googleMapsApiKey?: s
           : null,
         address: fulfillment === "delivery" ? address : null,
         addressId: fulfillment === "delivery" ? selectedAddressId : null,
+        lat: fulfillment === "delivery" && pinLocation ? pinLocation.lat : null,
+        lng: fulfillment === "delivery" && pinLocation ? pinLocation.lng : null,
         note: form.get("note"),
         items: items.map((item) => ({ menuItemId: item.menuItemId, quantity: item.quantity })),
         payment: {
@@ -450,10 +513,26 @@ export function CartExperience({ googleMapsApiKey = "" }: { googleMapsApiKey?: s
               <button className={fulfillment === "pickup" ? "is-selected" : ""} type="button" onClick={() => setFulfillment("pickup")} aria-pressed={fulfillment === "pickup"}>
                 <small>02</small><strong>bonj’a geliyorum</strong><span>Şu saatte hazır olsun</span><i><UiIcon name="check" /></i>
               </button>
-              <button className={fulfillment === "delivery" ? "is-selected" : ""} type="button" onClick={() => setFulfillment("delivery")} aria-pressed={fulfillment === "delivery"}>
-                <small>03</small><strong>bonj evime gelsin</strong><span>Adresime teslim</span><i><UiIcon name="check" /></i>
+              <button
+                className={fulfillment === "delivery" ? "is-selected" : ""}
+                type="button"
+                disabled={!orderSettings.deliveryEnabled}
+                onClick={() => orderSettings.deliveryEnabled && setFulfillment("delivery")}
+                aria-pressed={fulfillment === "delivery"}
+              >
+                <small>03</small>
+                <strong>bonj evime gelsin</strong>
+                <span>{orderSettings.deliveryEnabled ? "Adresime teslim" : "Şu an kapalı"}</span>
+                <i><UiIcon name="check" /></i>
               </button>
             </fieldset>
+
+            {!orderSettings.deliveryEnabled && (
+              <div className="cart-delivery-closed-banner" role="status">
+                {orderSettings.deliveryClosedMessage ||
+                  "Adrese (Bonj dışına) kurye siparişleri şu anda yönetici tarafından geçici olarak kapatılmıştır. Masada veya Gel-Al sipariş verebilirsiniz."}
+              </div>
+            )}
 
             <div className="cart-customer-fields">
               <label>Adın soyadın *<input name="customerName" required maxLength={120} autoComplete="name" placeholder="Nasıl hitap edelim?" value={customerName} onChange={(e) => setCustomerName(e.target.value)} /></label>
@@ -539,6 +618,26 @@ export function CartExperience({ googleMapsApiKey = "" }: { googleMapsApiKey?: s
                     onChange={(e) => setAddress(e.target.value)}
                     disabled={isGeocoding}
                   />
+                  {deliveryDistanceMeters !== null && (
+                    <div
+                      className={`cart-distance-pill ${isOutOfDeliveryZone ? "is-out" : "is-ok"}`}
+                      role="status"
+                    >
+                      {isOutOfDeliveryZone ? (
+                        <>
+                          Mağazamıza uzaklık: <strong>{formatDistanceTr(deliveryDistanceMeters)}</strong> — Teslimat
+                          menzili ({formatDistanceTr(orderSettings.deliveryRadiusMeters)}) dışında.
+                        </>
+                      ) : (
+                        <>
+                          Mağazamıza uzaklık: <strong>{formatDistanceTr(deliveryDistanceMeters)}</strong>
+                          {orderSettings.deliveryRadiusMeters > 0
+                            ? ` · Teslimat alanı içinde (Maks. ${formatDistanceTr(orderSettings.deliveryRadiusMeters)})`
+                            : " · Teslimat alanı içinde"}
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
               {fulfillment === "pickup" && (
@@ -588,7 +687,11 @@ export function CartExperience({ googleMapsApiKey = "" }: { googleMapsApiKey?: s
 
             <div className="cart-payment-note"><i>i</i><p>Ödemeniz 3D Secure güvencesiyle bankanız üzerinden gerçekleşecektir.</p></div>
             {error && <p className="cart-error" role="alert">{error}</p>}
-            <button className="cart-submit" type="submit" disabled={sending}>
+            <button
+              className="cart-submit"
+              type="submit"
+              disabled={sending || isOutOfDeliveryZone || (fulfillment === "delivery" && !orderSettings.deliveryEnabled)}
+            >
               <span>{sending ? "Sipariş iletiliyor…" : "Siparişi tamamla (3D Secure)"}<small>{money(totalInKurus)}</small></span>
               <i><UiIcon name="arrow-up-right" /></i>
             </button>

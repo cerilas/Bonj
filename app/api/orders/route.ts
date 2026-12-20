@@ -2,8 +2,16 @@ import { randomBytes } from "node:crypto";
 import { and, count, eq, gte, inArray } from "drizzle-orm";
 import { after, NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { categories, menuItems, orderItems, orders, users } from "@/db/schema";
+import { categories, menuItems, orderItems, orders, userAddresses, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/user-auth";
+import {
+  BONJ_STORE_COORDS,
+  calculateHaversineDistanceMeters,
+  formatDistanceTr,
+  isValidLatLng,
+  parseCoordinate,
+} from "@/lib/delivery-zone";
+import { getStoreOrderSettings } from "@/lib/site-settings";
 import {
   notificationBaseUrl,
   reportNotificationError,
@@ -163,6 +171,64 @@ export async function POST(request: Request) {
     const orderAddressId = fulfillmentType === "delivery" && Number.isInteger(rawAddressId) && rawAddressId > 0
       ? rawAddressId
       : null;
+
+    if (fulfillmentType === "delivery") {
+      const storeOrderSettings = await getStoreOrderSettings();
+      if (!storeOrderSettings.deliveryEnabled) {
+        return NextResponse.json(
+          {
+            error:
+              storeOrderSettings.deliveryClosedMessage ||
+              "Adrese (Bonj dışına) siparişler şu anda yönetici tarafından geçici olarak kapatılmıştır. Masada veya Gel-Al sipariş verebilirsiniz.",
+          },
+          { status: 403 },
+        );
+      }
+
+      if (storeOrderSettings.deliveryRadiusMeters > 0) {
+        let targetLat = parseCoordinate(body.lat);
+        let targetLng = parseCoordinate(body.lng);
+
+        if (!isValidLatLng(targetLat, targetLng) && orderAddressId) {
+          const [addrRow] = await db
+            .select({ lat: userAddresses.lat, lng: userAddresses.lng })
+            .from(userAddresses)
+            .where(eq(userAddresses.id, orderAddressId))
+            .limit(1);
+          if (addrRow) {
+            targetLat = parseCoordinate(addrRow.lat);
+            targetLng = parseCoordinate(addrRow.lng);
+          }
+        }
+
+        if (!isValidLatLng(targetLat, targetLng)) {
+          return NextResponse.json(
+            {
+              error: `Teslimat mesafesi kontrolü (${formatDistanceTr(storeOrderSettings.deliveryRadiusMeters)}) için lütfen harita üzerinden konumunuzu işaretleyin.`,
+            },
+            { status: 400 },
+          );
+        }
+
+        const distanceMeters = calculateHaversineDistanceMeters(
+          BONJ_STORE_COORDS.lat,
+          BONJ_STORE_COORDS.lng,
+          targetLat!,
+          targetLng!,
+        );
+
+        if (distanceMeters > storeOrderSettings.deliveryRadiusMeters) {
+          return NextResponse.json(
+            {
+              error: `Seçtiğiniz teslimat konumu mağazamıza ${formatDistanceTr(distanceMeters)} uzaklıktadır. Kurye teslimat menzilimiz ${formatDistanceTr(storeOrderSettings.deliveryRadiusMeters)} ile sınırlıdır.`,
+              distanceMeters,
+              maxRadiusMeters: storeOrderSettings.deliveryRadiusMeters,
+            },
+            { status: 400 },
+          );
+        }
+      }
+    }
 
     if (!isTestOrder && !payment) {
       return NextResponse.json(

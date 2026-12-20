@@ -11,6 +11,7 @@ import type { AdminCateringPage, AdminCateringRequest } from "@/lib/admin-cateri
 import type { AdminNotificationSettings } from "@/lib/admin-notification-settings";
 import type { AdminUser } from "@/lib/admin-users";
 import type { PosHardwareSettingsDTO } from "@/lib/pos-hardware";
+import { formatDistanceTr, type StoreOrderSettings } from "@/lib/delivery-zone";
 import { sendLocalBridgeReceiptPrint } from "@/lib/pos-hardware-client";
 import { AdminNotificationSettingsPanel } from "./AdminNotificationSettingsPanel";
 import { AdminHardwarePanel } from "./AdminHardwarePanel";
@@ -613,8 +614,10 @@ export function AdminDashboard({
   initialSelectedMessage,
   initialSelectedCatering,
   initialMenuComingSoon,
+  initialOrderSettings,
 }: {
   initialMenuComingSoon: boolean;
+  initialOrderSettings: StoreOrderSettings;
   adminId: number;
   adminName: string;
   adminEmail: string;
@@ -654,6 +657,17 @@ export function AdminDashboard({
   const [menuComingSoon, setMenuComingSoon] = useState(initialMenuComingSoon);
   const [menuStatusSaving, setMenuStatusSaving] = useState(false);
   const [menuStatusError, setMenuStatusError] = useState("");
+  const [orderSettings, setOrderSettings] = useState<StoreOrderSettings>(initialOrderSettings);
+  const [deliveryMessageDraft, setDeliveryMessageDraft] = useState(
+    initialOrderSettings.deliveryClosedMessage ?? "",
+  );
+  const [radiusUnit, setRadiusUnit] = useState<"km" | "m">("km");
+  const [radiusInput, setRadiusInput] = useState(() =>
+    String(Math.round((initialOrderSettings.deliveryRadiusMeters / 1000) * 100) / 100),
+  );
+  const [orderSettingsSaving, setOrderSettingsSaving] = useState(false);
+  const [orderSettingsMsg, setOrderSettingsMsg] = useState("");
+  const [orderSettingsError, setOrderSettingsError] = useState("");
   const [posPrintReceipt, setPosPrintReceipt] = useState<PosPrintReceiptData | null>(null);
   const [focusTableId, setFocusTableId] = useState<number | null>(null);
   const [pendingOrderId, setPendingOrderId] = useState<number | null>(null);
@@ -1409,6 +1423,74 @@ export function AdminDashboard({
     } finally {
       setMenuStatusSaving(false);
     }
+  }
+
+  async function saveOrderSettingsPatch(patch: {
+    deliveryEnabled?: boolean;
+    deliveryClosedMessage?: string;
+    deliveryRadiusMeters?: number;
+  }) {
+    if (orderSettingsSaving) return;
+    setOrderSettingsSaving(true);
+    setOrderSettingsError("");
+    setOrderSettingsMsg("");
+    try {
+      const response = await fetch("/api/admin/order-settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const result = (await response.json().catch(() => ({}))) as Partial<StoreOrderSettings> & {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!response.ok || typeof result.deliveryEnabled !== "boolean") {
+        throw new Error(result.error || "Sipariş ayarları kaydedilemedi.");
+      }
+      const nextSettings: StoreOrderSettings = {
+        deliveryEnabled: result.deliveryEnabled,
+        deliveryClosedMessage: result.deliveryClosedMessage ?? null,
+        deliveryRadiusMeters: result.deliveryRadiusMeters ?? orderSettings.deliveryRadiusMeters,
+        storeLocation: result.storeLocation ?? orderSettings.storeLocation,
+      };
+      setOrderSettings(nextSettings);
+      setDeliveryMessageDraft(nextSettings.deliveryClosedMessage ?? "");
+      setRadiusInput(
+        radiusUnit === "km"
+          ? String(Math.round((nextSettings.deliveryRadiusMeters / 1000) * 100) / 100)
+          : String(nextSettings.deliveryRadiusMeters),
+      );
+      setOrderSettingsMsg("Sipariş ayarları sunucuya kaydedildi.");
+    } catch (saveErr) {
+      setOrderSettingsError(
+        saveErr instanceof Error ? saveErr.message : "Sipariş ayarları kaydedilemedi.",
+      );
+    } finally {
+      setOrderSettingsSaving(false);
+    }
+  }
+
+  function handleChangeRadiusUnit(nextUnit: "km" | "m") {
+    if (nextUnit === radiusUnit) return;
+    const numeric = Number(radiusInput.replace(",", ".")) || 0;
+    const meters = radiusUnit === "km" ? Math.round(numeric * 1000) : Math.round(numeric);
+    setRadiusUnit(nextUnit);
+    setRadiusInput(
+      nextUnit === "km"
+        ? String(Math.round((meters / 1000) * 100) / 100)
+        : String(meters),
+    );
+  }
+
+  function handleSaveRadiusForm(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const numeric = Number(radiusInput.replace(",", "."));
+    if (!Number.isFinite(numeric) || numeric < 0) {
+      setOrderSettingsError("Lütfen geçerli bir mesafe değeri girin.");
+      return;
+    }
+    const meters = radiusUnit === "km" ? Math.round(numeric * 1000) : Math.round(numeric);
+    void saveOrderSettingsPatch({ deliveryRadiusMeters: meters });
   }
 
   async function toggleProduct(product: AdminProduct) {
@@ -2302,6 +2384,138 @@ export function AdminDashboard({
             </Link>
           </div>
         </header>
+
+        <section
+          className={`admin-order-control-card ${orderSettings.deliveryEnabled ? "" : "is-closed"}`}
+          aria-label="Adrese sipariş ve teslimat menzili kontrolü"
+        >
+          <div className="admin-order-control-left">
+            <div className="admin-order-control-top">
+              <div>
+                <span className="admin-menu-status-badge">
+                  <i aria-hidden="true" />
+                  {orderSettings.deliveryEnabled ? "DIŞ SİPARİŞ AÇIK" : "BONJ DIŞI TESLİMAT KAPALI"}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={orderSettings.deliveryEnabled}
+                aria-label="Adrese (Bonj dışına) siparişleri aç veya kapat"
+                className={`admin-menu-switch ${orderSettings.deliveryEnabled ? "is-on" : ""}`}
+                disabled={orderSettingsSaving}
+                onClick={() =>
+                  void saveOrderSettingsPatch({ deliveryEnabled: !orderSettings.deliveryEnabled })
+                }
+              >
+                <i aria-hidden="true" />
+                <span>
+                  {orderSettingsSaving
+                    ? "Kaydediliyor…"
+                    : orderSettings.deliveryEnabled
+                      ? "Adrese Sipariş: Açık"
+                      : "Adrese Sipariş: Kapalı"}
+                </span>
+              </button>
+            </div>
+            <strong>
+              {orderSettings.deliveryEnabled
+                ? "Eve / ofise kurye siparişleri aktif."
+                : "Adrese (Bonj dışına) sipariş alımı geçici olarak durduruldu."}
+            </strong>
+            <p>
+              Yoğunluk veya kurye yokluğunda adrese siparişleri buradan kapatıp açabilirsiniz. Masa
+              ve Gel-Al siparişleri açık kalmaya devam eder.
+            </p>
+            <div className="admin-order-control-msg-row">
+              <input
+                type="text"
+                maxLength={300}
+                placeholder="Kapalıyken müşteriye gösterilecek mesaj (opsiyonel)…"
+                value={deliveryMessageDraft}
+                onChange={(e) => setDeliveryMessageDraft(e.target.value)}
+              />
+              <button
+                type="button"
+                disabled={orderSettingsSaving}
+                onClick={() =>
+                  void saveOrderSettingsPatch({ deliveryClosedMessage: deliveryMessageDraft })
+                }
+              >
+                Mesajı Kaydet
+              </button>
+            </div>
+            {orderSettingsError && (
+              <p className="admin-menu-status-error" role="alert">{orderSettingsError}</p>
+            )}
+            {orderSettingsMsg && (
+              <span className="admin-order-control-hint">{orderSettingsMsg}</span>
+            )}
+          </div>
+
+          <form className="admin-order-control-right" onSubmit={handleSaveRadiusForm}>
+            <div className="admin-order-radius-head">
+              <span>Kurye Teslimat Menzili</span>
+              <div className="admin-order-unit-switch" role="group" aria-label="Mesafe birimi">
+                <button
+                  type="button"
+                  className={radiusUnit === "km" ? "is-current" : ""}
+                  onClick={() => handleChangeRadiusUnit("km")}
+                >
+                  km
+                </button>
+                <button
+                  type="button"
+                  className={radiusUnit === "m" ? "is-current" : ""}
+                  onClick={() => handleChangeRadiusUnit("m")}
+                >
+                  metre
+                </button>
+              </div>
+            </div>
+
+            <div className="admin-order-radius-input-row">
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder={radiusUnit === "km" ? "Örn: 5" : "Örn: 5000"}
+                value={radiusInput}
+                onChange={(e) => setRadiusInput(e.target.value)}
+              />
+              <button type="submit" disabled={orderSettingsSaving}>
+                Menzili Kaydet
+              </button>
+            </div>
+
+            <div className="admin-order-radius-presets" role="group" aria-label="Hazır menziller">
+              {(
+                [
+                  [1500, "1,5 km"],
+                  [3000, "3 km"],
+                  [5000, "5 km"],
+                  [10000, "10 km"],
+                  [0, "Sınırsız"],
+                ] as const
+              ).map(([meters, label]) => (
+                <button
+                  key={meters}
+                  type="button"
+                  className={orderSettings.deliveryRadiusMeters === meters ? "is-current" : ""}
+                  disabled={orderSettingsSaving}
+                  onClick={() => void saveOrderSettingsPatch({ deliveryRadiusMeters: meters })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <span className="admin-order-control-hint">
+              {orderSettings.deliveryRadiusMeters > 0
+                ? `Mevcut sınır: Bonj - Bahar Çolak merkezinden ${formatDistanceTr(orderSettings.deliveryRadiusMeters)} (${orderSettings.deliveryRadiusMeters.toLocaleString("tr-TR")} m)`
+                : "Mevcut sınır: Mesafe sınırı yok (tüm Gaziantep açık)"}
+            </span>
+          </form>
+        </section>
 
         <div className="admin-stats" aria-label="Sipariş özeti">
           <div><span>Yeni sipariş</span><strong>{orderData.summary.new.toString().padStart(2, "0")}</strong></div>

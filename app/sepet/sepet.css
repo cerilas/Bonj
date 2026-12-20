@@ -91,6 +91,11 @@
 .cart-payment-note > i { flex: 0 0 20px; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; background: rgba(255, 255, 255, 0.1); font-family: var(--serif); font-size: 11px; font-style: normal; }
 .cart-payment-note p { margin: 0; color: rgba(255, 255, 255, 0.45); font-size: 8px; line-height: 1.55; }
 .cart-error { margin: 14px 0 0; border-left: 3px solid #ff5279; background: rgba(217, 36, 85, 0.14); color: #ffdbe4; padding: 11px 12px; font-size: 9px; line-height: 1.5; }
+.cart-delivery-closed-banner { margin-top: 14px; border: 1px solid rgba(255, 168, 76, 0.4); border-radius: 10px; background: rgba(255, 168, 76, 0.12); color: #ffe7c4; padding: 11px 13px; font-size: 11px; line-height: 1.5; }
+.cart-fulfillment button:disabled { opacity: 0.45; cursor: not-allowed; }
+.cart-distance-pill { margin-top: 8px; padding: 8px 11px; border-radius: 8px; font-size: 11px; font-weight: 700; line-height: 1.45; }
+.cart-distance-pill.is-ok { border: 1px solid rgba(52, 211, 153, 0.4); background: rgba(16, 185, 129, 0.12); color: #a7f3d0; }
+.cart-distance-pill.is-out { border: 1px solid rgba(255, 82, 121, 0.45); background: rgba(217, 36, 85, 0.16); color: #ffdbe4; }
 .cart-submit { width: 100%; min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-top: 18px; border: 0; background: #a91940; color: #fff; padding: 0 18px; text-align: left; cursor: pointer; }
 .cart-submit:disabled { opacity: 0.58; cursor: wait; }
 .cart-submit > span { display: grid; gap: 5px; font-size: 8px; font-weight: 900; letter-spacing: 0.11em; text-transform: uppercase; }

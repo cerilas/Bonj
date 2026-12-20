@@ -10,7 +10,7 @@ import { getAdminMessage } from "@/lib/admin-messages";
 import { getAdminCateringRequest } from "@/lib/admin-catering";
 import { getAdminUsers } from "@/lib/admin-users";
 import { getPosHardwareSettings } from "@/lib/pos-hardware";
-import { getMenuComingSoon } from "@/lib/site-settings";
+import { getMenuComingSoon, getStoreOrderSettings } from "@/lib/site-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +51,7 @@ export default async function AdminPage({
     selectedMessage,
     selectedCatering,
     menuComingSoon,
+    orderSettings,
   ] = await Promise.all([
     getAdminProducts(),
     getAdminCategories(),
@@ -61,6 +62,7 @@ export default async function AdminPage({
     initialView === "messages" && itemId ? getAdminMessage(itemId) : Promise.resolve(null),
     initialView === "catering" && itemId ? getAdminCateringRequest(itemId) : Promise.resolve(null),
     getMenuComingSoon(),
+    getStoreOrderSettings(),
   ]);
 
   return (
@@ -80,6 +82,7 @@ export default async function AdminPage({
       initialSelectedMessage={selectedMessage}
       initialSelectedCatering={selectedCatering}
       initialMenuComingSoon={menuComingSoon}
+      initialOrderSettings={orderSettings}
     />
   );
 }

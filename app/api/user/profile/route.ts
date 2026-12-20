@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
+import { deleteAuthenticatedUserAccount } from "@/lib/user-account";
 import { getCurrentUser } from "@/lib/user-auth";
 
 export async function GET() {
@@ -78,5 +79,14 @@ export async function PUT(request: Request) {
   } catch (error) {
     const message = error instanceof Error ? error.message : "Profil güncellenemedi.";
     return NextResponse.json({ error: message }, { status: 400 });
+  }
+}
+
+export async function DELETE() {
+  try {
+    return await deleteAuthenticatedUserAccount();
+  } catch (error) {
+    console.error("[user/profile DELETE]", error);
+    return NextResponse.json({ error: "Hesap silinemedi." }, { status: 500 });
   }
 }
