@@ -2140,9 +2140,23 @@ export function AdminTablesPanel({
                         <small className="admin-pos-split-hint-badge">Ödenecek ürüne dokunun</small>
                       )}
                     </h4>
-                    <span>
-                      {activeSession.customerName ? activeSession.customerName : `${activeSession.guestCount} kişi`}
-                    </span>
+                    <div className="admin-pos-ticket-head-right">
+                      <span>
+                        {activeSession.customerName ? activeSession.customerName : `${activeSession.guestCount} kişi`}
+                      </span>
+                      {!staffMode && activeSession.items.length > 0 && (
+                        <button
+                          type="button"
+                          className="admin-pos-jump-pay-btn"
+                          onClick={() => {
+                            const pane = document.querySelector(".admin-pos-settlement");
+                            pane?.scrollIntoView({ behavior: "smooth", block: "start" });
+                          }}
+                        >
+                          {money(payableKurus)} · Tahsilat ↓
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {activeSession.payments.length > 0 && (
