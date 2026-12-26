@@ -635,6 +635,7 @@ export const tableKitchenTickets = pgTable(
       .notNull()
       .references(() => tableSessions.id, { onDelete: "cascade" }),
     ticketNumber: integer("ticket_number").notNull().default(1),
+    prepStation: varchar("prep_station", { length: 24 }).notNull().default("kitchen"),
     actorName: varchar("actor_name", { length: 120 }).notNull().default("Kasa"),
     note: text("note"),
     itemsJson: text("items_json").notNull(),

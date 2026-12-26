@@ -998,7 +998,7 @@ export function AdminDashboard({
         const canPrintHere = await refreshBridgeAndSync();
         if (!canPrintHere || !active) return;
         const hw = hwSettingsRef.current;
-        if (!hw.kitchenPrinterName) return;
+        if (!hw.kitchenPrinterName && !hw.cashierPrinterName) return;
 
         const res = await fetch("/api/pos/print-queue", {
           method: "POST",
@@ -1012,9 +1012,9 @@ export function AdminDashboard({
         if (jobs.length === 0) return;
 
         const printedTicketIds: number[] = [];
-        const printedOrderIds: number[] = [];
+        const printedOrderKeys: string[] = [];
         const releaseTicketIds: number[] = [];
-        const releaseOrderIds: number[] = [];
+        const releaseOrderKeys: string[] = [];
 
         for (const job of jobs) {
           if (!active) break;
@@ -1023,12 +1023,13 @@ export function AdminDashboard({
             await new Promise((r) => window.setTimeout(r, 900));
             result = await sendLocalBridgeReceiptPrint(job.payload);
           }
+          const ordKey = job.ackKey || `${job.id}:${job.station ?? "kitchen"}`;
           if (result.ok) {
             if (job.kind === "ticket") printedTicketIds.push(job.id);
-            else printedOrderIds.push(job.id);
+            else printedOrderKeys.push(ordKey);
           } else {
             if (job.kind === "ticket") releaseTicketIds.push(job.id);
-            else releaseOrderIds.push(job.id);
+            else releaseOrderKeys.push(ordKey);
           }
         }
 
@@ -1038,9 +1039,9 @@ export function AdminDashboard({
           body: JSON.stringify({
             action: "ack",
             printedTicketIds,
-            printedOrderIds,
+            printedOrderKeys,
             releaseTicketIds,
-            releaseOrderIds,
+            releaseOrderKeys,
           }),
           cache: "no-store",
         });
@@ -3032,7 +3033,7 @@ export function AdminDashboard({
                       onClick={() => setForm({ ...form, prepStation: "counter" })}
                     >
                       <strong>Tezgah Ürünü</strong>
-                      <small>Kasa / bar hazırlar; mutfağa otomatik fiş gitmez.</small>
+                      <small>Siparişte tezgah / kasa yazıcısından otomatik hazırlık fişi çıkar (mutfağa gitmez).</small>
                     </button>
                   </div>
                 </div>

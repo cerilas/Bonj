@@ -102,8 +102,12 @@ export async function POST(
     session = createdSession;
   }
 
-  const shouldAutoCreateKitchenTicket =
-    hwSettings.autoPrintKitchenOnOrder && resolvedPrepStation !== "counter";
+  const shouldAutoCreatePrepTicket = Boolean(hwSettings.autoPrintKitchenOnOrder);
+  const targetPrinterConfigured =
+    resolvedPrepStation === "counter"
+      ? Boolean(hwSettings.cashierPrinterName)
+      : Boolean(hwSettings.kitchenPrinterName);
+  const shouldClaimNow = claimForImmediatePrint && targetPrinterConfigured;
 
   async function createAutoKitchenTicket(deltaQty: number, itemNote: string | null) {
     const existingTickets = await db
@@ -124,10 +128,11 @@ export async function POST(
         tableId,
         sessionId: session.id,
         ticketNumber: nextTicketNumber,
+        prepStation: resolvedPrepStation,
         actorName: operator!.actorName,
         note: null,
         itemsJson: JSON.stringify(ticketItems),
-        printClaimedAt: claimForImmediatePrint ? new Date() : null,
+        printClaimedAt: shouldClaimNow ? new Date() : null,
         printedAt: null,
       })
       .returning();
@@ -137,6 +142,7 @@ export async function POST(
       tableId: createdTicket.tableId,
       sessionId: createdTicket.sessionId,
       ticketNumber: createdTicket.ticketNumber,
+      prepStation: resolvedPrepStation,
       actorName: createdTicket.actorName,
       note: createdTicket.note ?? null,
       items: ticketItems,
@@ -175,13 +181,13 @@ export async function POST(
         .update(tableSessionItems)
         .set({
           quantity: nextQty,
-          ...(shouldAutoCreateKitchenTicket ? { kitchenSentQuantity: nextQty } : {}),
+          ...(shouldAutoCreatePrepTicket ? { kitchenSentQuantity: nextQty } : {}),
           updatedAt: new Date(),
         })
         .where(eq(tableSessionItems.id, existingItem.id))
         .returning();
 
-      const ticket = shouldAutoCreateKitchenTicket
+      const ticket = shouldAutoCreatePrepTicket
         ? await createAutoKitchenTicket(deltaToKitchen, null)
         : null;
 
@@ -213,13 +219,13 @@ export async function POST(
       productName: resolvedName,
       unitPriceInKurus: resolvedPrice,
       quantity,
-      kitchenSentQuantity: shouldAutoCreateKitchenTicket ? quantity : 0,
+      kitchenSentQuantity: shouldAutoCreatePrepTicket ? quantity : 0,
       note,
       source: "pos",
     })
     .returning();
 
-  const ticket = shouldAutoCreateKitchenTicket
+  const ticket = shouldAutoCreatePrepTicket
     ? await createAutoKitchenTicket(quantity, note)
     : null;
 

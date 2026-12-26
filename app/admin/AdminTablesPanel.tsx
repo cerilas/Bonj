@@ -472,7 +472,13 @@ export function AdminTablesPanel({
     sessionMeta?: { openedAt: string; guestCount: number; customerName: string | null; note: string | null } | null,
     options?: { ackQueue?: boolean },
   ) {
-    if (staffMode || !bridgeConnected || !hwSettings?.kitchenPrinterName) {
+    const station: "kitchen" | "counter" =
+      ticket.prepStation === "counter" ? "counter" : "kitchen";
+    const targetPrinterName =
+      station === "counter" ? hwSettings?.cashierPrinterName : hwSettings?.kitchenPrinterName;
+    const stationTitle = station === "counter" ? "Tezgah Fişi" : "Mutfak Fişi";
+
+    if (staffMode || !bridgeConnected || !targetPrinterName) {
       if (options?.ackQueue && ticket.id) {
         void ackKitchenTicketPrint(ticket.id, false);
       }
@@ -480,8 +486,9 @@ export function AdminTablesPanel({
     }
     const res = await sendLocalBridgeReceiptPrint({
       target: "kitchen",
-      printerName: hwSettings.kitchenPrinterName,
-      paperWidthMm: hwSettings.paperWidthMm ?? 80,
+      prepStation: station,
+      printerName: targetPrinterName,
+      paperWidthMm: hwSettings?.paperWidthMm ?? 80,
       tableZone: table.zone,
       tableName: table.name,
       openedAt: ticket.createdAt || sessionMeta?.openedAt || new Date().toISOString(),
@@ -507,10 +514,10 @@ export function AdminTablesPanel({
       void ackKitchenTicketPrint(ticket.id, res.ok);
     }
     if (res.ok) {
-      flashNotice(`Mutfak Fişi #${ticket.ticketNumber} (${hwSettings.kitchenPrinterName}) yazdırıldı.`);
+      flashNotice(`${stationTitle} #${ticket.ticketNumber} (${targetPrinterName}) yazdırıldı.`);
       return true;
     }
-    setError(res.error || "Mutfak yazıcısına gönderilemedi.");
+    setError(res.error || `${stationTitle} yazıcısına gönderilemedi.`);
     return false;
   }
 
@@ -520,11 +527,14 @@ export function AdminTablesPanel({
       itemIds?: number[];
       customOrderText?: string;
       note?: string;
+      prepStation?: "kitchen" | "counter";
       forcePrintNotice?: boolean;
     },
   ) {
-    const canDirectPrintKitchen =
-      !staffMode && bridgeConnected && Boolean(hwSettings?.kitchenPrinterName);
+    const canClaimLocal =
+      !staffMode &&
+      bridgeConnected &&
+      Boolean(hwSettings?.kitchenPrinterName || hwSettings?.cashierPrinterName);
     const res = await fetch(`/api/admin/tables/${tableId}/kitchen-send`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -532,31 +542,47 @@ export function AdminTablesPanel({
         itemIds: options?.itemIds,
         customOrderText: options?.customOrderText,
         note: options?.note,
-        claimForImmediatePrint: canDirectPrintKitchen,
+        prepStation: options?.prepStation,
+        claimForImmediatePrint: canClaimLocal,
       }),
     });
     const data = (await res.json()) as {
       error?: string;
       nothingPending?: boolean;
       ticket?: AdminTableKitchenTicket | null;
+      tickets?: AdminTableKitchenTicket[];
       table?: { id: number; name: string; zone: string };
       session?: { openedAt: string; guestCount: number; customerName: string | null; note: string | null } | null;
     };
     if (!res.ok) {
-      throw new Error(data.error || "Mutfağa gönderilemedi.");
+      throw new Error(data.error || "Hazırlık fişi gönderilemedi.");
     }
-    if (data.nothingPending || !data.ticket) {
+    const ticketsList =
+      data.tickets && data.tickets.length > 0
+        ? data.tickets
+        : data.ticket
+          ? [data.ticket]
+          : [];
+    if (data.nothingPending || ticketsList.length === 0) {
       if (options?.forcePrintNotice) {
-        flashNotice("Bu masada mutfağa gönderilecek yeni ürün bulunmuyor.");
+        flashNotice("Bu masada yazdırılacak yeni ürün bulunmuyor.");
       }
       return null;
     }
-    if (canDirectPrintKitchen && data.table) {
-      await printKitchenTicketDirect(data.table, data.ticket, data.session, { ackQueue: true });
-    } else {
-      flashNotice(`Mutfak Fişi #${data.ticket.ticketNumber} mutfak yazıcısına iletildi.`);
+    for (const tk of ticketsList) {
+      const tkStation = tk.prepStation === "counter" ? "counter" : "kitchen";
+      const tkPrinter =
+        tkStation === "counter"
+          ? hwSettings?.cashierPrinterName
+          : hwSettings?.kitchenPrinterName;
+      if (!staffMode && bridgeConnected && tkPrinter && data.table) {
+        await printKitchenTicketDirect(data.table, tk, data.session, { ackQueue: true });
+      } else {
+        const label = tkStation === "counter" ? "Tezgah Fişi" : "Mutfak Fişi";
+        flashNotice(`${label} #${tk.ticketNumber} yazıcı kuyruğuna iletildi.`);
+      }
     }
-    return data.ticket;
+    return ticketsList[0] ?? null;
   }
 
   async function handleSendPendingToKitchen() {
@@ -592,14 +618,15 @@ export function AdminTablesPanel({
         await sendDeltaToKitchen(selectedTable.id, {
           customOrderText: `NOT GÜNCELLEME: ${targetItem.productName}`,
           note: noteTrimmed,
+          prepStation: targetItem.prepStation === "counter" ? "counter" : "kitchen",
           forcePrintNotice: true,
         });
       }
       await loadSnapshot();
       flashNotice(
         alsoSendToKitchen && noteTrimmed
-          ? "Ürün notu kaydedildi ve mutfağa iletildi."
-          : "Ürün mutfak notu kaydedildi.",
+          ? `Ürün notu kaydedildi ve ${targetItem?.prepStation === "counter" ? "tezgaha" : "mutfağa"} iletildi.`
+          : "Ürün notu kaydedildi.",
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ürün notu kaydedilemedi.");
@@ -663,8 +690,12 @@ export function AdminTablesPanel({
     if (!selectedTable || !item.id || busy) return;
     const qty = Math.max(1, Math.min(99, Math.round(Number(addQty) || 1)));
     const noteToAttach = itemNoteDraft.trim();
-    const canDirectPrintKitchen =
-      !staffMode && bridgeConnected && Boolean(hwSettings?.kitchenPrinterName);
+    const itemStation = item.prepStation === "counter" ? "counter" : "kitchen";
+    const stationPrinter =
+      itemStation === "counter"
+        ? hwSettings?.cashierPrinterName
+        : hwSettings?.kitchenPrinterName;
+    const canDirectPrintStation = !staffMode && bridgeConnected && Boolean(stationPrinter);
     setBusy(true);
     setAddingLabel(`${item.name} (${qty}×) masaya ekleniyor…`);
     setError("");
@@ -676,7 +707,7 @@ export function AdminTablesPanel({
           menuItemId: item.id,
           quantity: qty,
           note: noteToAttach || undefined,
-          claimForImmediatePrint: canDirectPrintKitchen,
+          claimForImmediatePrint: canDirectPrintStation,
         }),
       });
       const data = (await res.json()) as {
@@ -696,10 +727,11 @@ export function AdminTablesPanel({
       setAddQty("1");
       setItemNoteDraft("");
       if (data.ticket) {
-        if (canDirectPrintKitchen && data.table) {
+        if (canDirectPrintStation && data.table) {
           await printKitchenTicketDirect(data.table, data.ticket, data.session, { ackQueue: true });
         } else {
-          flashNotice(`Mutfak Fişi #${data.ticket.ticketNumber} mutfak yazıcısına iletildi.`);
+          const stLabel = data.ticket.prepStation === "counter" ? "Tezgah Fişi" : "Mutfak Fişi";
+          flashNotice(`${stLabel} #${data.ticket.ticketNumber} yazıcıya iletildi.`);
         }
       }
       await loadSnapshot();
@@ -1210,10 +1242,7 @@ export function AdminTablesPanel({
   const kitchenTickets = activeSession?.kitchenTickets ?? [];
   const pendingKitchenCount = activeSession
     ? activeSession.items.reduce(
-        (sum, item) =>
-          item.prepStation === "counter"
-            ? sum
-            : sum + Math.max(0, item.quantity - (item.kitchenSentQuantity ?? 0)),
+        (sum, item) => sum + Math.max(0, item.quantity - (item.kitchenSentQuantity ?? 0)),
         0,
       )
     : 0;
@@ -1623,9 +1652,7 @@ export function AdminTablesPanel({
                 const cardPendingKitchen = table.activeSession
                   ? table.activeSession.items.reduce(
                       (sum, item) =>
-                        item.prepStation === "counter"
-                          ? sum
-                          : sum + Math.max(0, item.quantity - (item.kitchenSentQuantity ?? 0)),
+                        sum + Math.max(0, item.quantity - (item.kitchenSentQuantity ?? 0)),
                       0,
                     )
                   : 0;
@@ -2293,9 +2320,13 @@ export function AdminTablesPanel({
                           Math.max(0, item.kitchenSentQuantity ?? 0),
                         );
                         const waitingQty = Math.max(0, item.quantity - sentQty);
-                        const allSent = !isCounter && waitingQty === 0 && sentQty > 0;
+                        const allSent = waitingQty === 0 && sentQty > 0;
                         const statusLabel = isCounter
-                          ? "Tezgah"
+                          ? allSent
+                            ? "✓ Tezgahta"
+                            : sentQty > 0
+                              ? `${sentQty} tezgahta · ${waitingQty} yeni`
+                              : "Tezgah · Bekliyor"
                           : allSent
                             ? "✓ Mutfakta"
                             : sentQty > 0
@@ -2405,14 +2436,16 @@ export function AdminTablesPanel({
                                   >
                                     Kaydet
                                   </button>
-                                  {!isCounter && sentQty > 0 && editingNoteValue.trim() ? (
+                                  {sentQty > 0 && editingNoteValue.trim() ? (
                                     <button
                                       type="button"
                                       className="is-send-note"
                                       disabled={busy}
                                       onClick={() => void handleSaveItemNote(item.id, true)}
                                     >
-                                      Kaydet &amp; Mutfağa İlet
+                                      {isCounter
+                                        ? "Kaydet & Tezgaha İlet"
+                                        : "Kaydet & Mutfağa İlet"}
                                     </button>
                                   ) : null}
                                   <button
@@ -2868,13 +2901,22 @@ export function AdminTablesPanel({
                   <div key={ticket.id} className="admin-pos-kitchen-ticket-card">
                     <div className="admin-pos-kitchen-ticket-head">
                       <div>
-                        <strong>Mutfak Fişi #{ticket.ticketNumber}</strong>
+                        <strong>
+                          {ticket.prepStation === "counter" ? "Tezgah Fişi" : "Mutfak Fişi"} #
+                          {ticket.ticketNumber}
+                        </strong>
                         <small>
                           {" · "}
                           {formatTime(ticket.createdAt)} · {ticket.actorName}
                         </small>
                       </div>
-                      {!staffMode && bridgeConnected && hwSettings?.kitchenPrinterName && (
+                      {!staffMode &&
+                        bridgeConnected &&
+                        Boolean(
+                          ticket.prepStation === "counter"
+                            ? hwSettings?.cashierPrinterName
+                            : hwSettings?.kitchenPrinterName,
+                        ) && (
                         <button
                           type="button"
                           className="admin-pos-tool-btn"

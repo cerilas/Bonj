@@ -992,7 +992,8 @@ function Format-ReceiptTimestamp {
 
 function Build-ReceiptLines {
     param($Payload, [int]$PaperWidthMm)
-    $isKitchen = ($Payload.target -eq "kitchen")
+    $isCounterPrep = ($Payload.target -eq "counter") -or ($Payload.prepStation -eq "counter")
+    $isPrepSlip = ($Payload.target -eq "kitchen") -or $isCounterPrep
     $cols = if ($PaperWidthMm -eq 58) { 28 } else { 44 }
     $padL = "  "
     $eqSep = "CENTER:" + ("=" * $cols)
@@ -1002,12 +1003,16 @@ function Build-ReceiptLines {
     $orderTimeStr = Format-ReceiptTimestamp -IsoValue ([string]$Payload.openedAt)
     $actorLabel = if ($Payload.actorName) { [string]$Payload.actorName } else { "Kasa" }
 
-    if ($isKitchen) {
-        $lines.Add("CENTERBIG:BONJ MUTFAK")
+    if ($isPrepSlip) {
+        $stationBanner = if ($isCounterPrep) { "BONJ TEZGAH" } else { "BONJ MUTFAK" }
+        $stationTicketTitle = if ($isCounterPrep) { "TEZGAH FISI" } else { "MUTFAK FISI" }
+        $stationFooter = if ($isCounterPrep) { "Bonj Tezgah - Hazirlama Fisi" } else { "Bonj Mutfak - Hazirlama Fisi" }
+
+        $lines.Add("CENTERBIG:$stationBanner")
         $tableHeadline = if ($Payload.tableZone) { "$($Payload.tableName)  |  $($Payload.tableZone)" } else { "$($Payload.tableName)" }
         $lines.Add("CENTERBOLD:$tableHeadline")
         if ($Payload.ticketNumber) {
-            $lines.Add("CENTERBOLD:MUTFAK FISI #$($Payload.ticketNumber)")
+            $lines.Add("CENTERBOLD:$stationTicketTitle #$($Payload.ticketNumber)")
         }
         $lines.Add($eqSep)
         $lines.Add("${padL}Masa    : $($Payload.tableName) ($($Payload.tableZone))")
@@ -1046,7 +1051,7 @@ function Build-ReceiptLines {
 
         $lines.Add($eqSep)
         $lines.Add("CENTER:Giris: $orderTimeStr")
-        $lines.Add("CENTER:Bonj Mutfak - Hazirlama Fisi")
+        $lines.Add("CENTER:$stationFooter")
         return @{
             Title = ""
             SkipLogo = $true
@@ -1179,40 +1184,44 @@ function Invoke-CloudPrintQueuePoll {
         if ($jobsList.Count -eq 0) { return }
 
         $printedTickets = @()
-        $printedOrders = @()
+        $printedOrderKeys = @()
         $releaseTickets = @()
-        $releaseOrders = @()
+        $releaseOrderKeys = @()
         $defaultKitchen = if ($cfg.kitchenPrinterName) { ([string]$cfg.kitchenPrinterName).Trim() } else { "" }
+        $defaultCashier = if ($cfg.cashierPrinterName) { ([string]$cfg.cashierPrinterName).Trim() } else { "" }
 
         foreach ($job in $jobsList) {
             $jobId = [int]$job.id
             $jobKind = [string]$job.kind
+            $jobStation = if ($job.station -eq "counter") { "counter" } else { "kitchen" }
+            $ordKey = if ($job.ackKey) { [string]$job.ackKey } else { "${jobId}:${jobStation}" }
             $pl = $job.payload
-            $pName = if ($pl -and $pl.printerName) { ([string]$pl.printerName).Trim() } else { $defaultKitchen }
+            $fallbackPrinter = if ($jobStation -eq "counter") { $defaultCashier } else { $defaultKitchen }
+            $pName = if ($pl -and $pl.printerName) { ([string]$pl.printerName).Trim() } else { $fallbackPrinter }
             $pw = if ($pl -and $pl.paperWidthMm) { [int]$pl.paperWidthMm } elseif ($cfg.paperWidthMm) { [int]$cfg.paperWidthMm } else { 80 }
 
             if (-not $pName) {
-                if ($jobKind -eq "ticket") { $releaseTickets += $jobId } else { $releaseOrders += $jobId }
+                if ($jobKind -eq "ticket") { $releaseTickets += $jobId } else { $releaseOrderKeys += $ordKey }
                 continue
             }
 
             try {
                 $built = Build-ReceiptLines -Payload $pl -PaperWidthMm $pw
                 Invoke-ThermalPrint -PrinterName $pName -PaperWidthMm $pw -TitleLine $built.Title -Lines $built.Lines -SkipLogo:([bool]$built.SkipLogo)
-                if ($jobKind -eq "ticket") { $printedTickets += $jobId } else { $printedOrders += $jobId }
-                Write-BridgeLog "Bulut mutfak fisi yazdirildi: $($job.label) -> $pName"
+                if ($jobKind -eq "ticket") { $printedTickets += $jobId } else { $printedOrderKeys += $ordKey }
+                Write-BridgeLog "Bulut hazirlik fisi yazdirildi ($jobStation): $($job.label) -> $pName"
             } catch {
-                if ($jobKind -eq "ticket") { $releaseTickets += $jobId } else { $releaseOrders += $jobId }
-                Write-BridgeLog "Bulut mutfak fisi hatasi ($($job.label)): $($_.Exception.Message)"
+                if ($jobKind -eq "ticket") { $releaseTickets += $jobId } else { $releaseOrderKeys += $ordKey }
+                Write-BridgeLog "Bulut hazirlik fisi hatasi ($($job.label)): $($_.Exception.Message)"
             }
         }
 
         [void](Invoke-CloudQueueJsonPost -Url "$base/api/pos/print-queue" -Token $token -BodyObject @{
             action = "ack"
             printedTicketIds = $printedTickets
-            printedOrderIds = $printedOrders
+            printedOrderKeys = $printedOrderKeys
             releaseTicketIds = $releaseTickets
-            releaseOrderIds = $releaseOrders
+            releaseOrderKeys = $releaseOrderKeys
         } -TimeoutMs 4500)
     } catch {
         # Silent retry on next poll interval
@@ -1450,7 +1459,8 @@ while ($listener.IsListening) {
 
         if ($req.HttpMethod -eq "POST" -and $path -eq "/print/receipt") {
             $cfg = Get-ConfigObject
-            $target = if ($bodyObj.target -eq "kitchen") { "kitchen" } else { "cashier" }
+            $isCounterTarget = ($bodyObj.target -eq "counter") -or ($bodyObj.prepStation -eq "counter")
+            $target = if ($isCounterTarget) { "counter" } elseif ($bodyObj.target -eq "kitchen") { "kitchen" } else { "cashier" }
             $printerName = if ($bodyObj.printerName) {
                 [string]$bodyObj.printerName
             } elseif ($target -eq "kitchen") {

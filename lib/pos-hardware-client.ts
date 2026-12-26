@@ -22,7 +22,8 @@ export type LocalBridgeHardwareState = {
 };
 
 export type LocalReceiptPrintPayload = {
-  target: "cashier" | "kitchen";
+  target: "cashier" | "kitchen" | "counter";
+  prepStation?: "kitchen" | "counter";
   printerName?: string;
   paperWidthMm?: 58 | 80;
   tableZone: string;

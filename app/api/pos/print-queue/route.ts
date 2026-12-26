@@ -13,6 +13,8 @@ export const dynamic = "force-dynamic";
 export type KitchenPrintQueueJob = {
   kind: "ticket" | "order";
   id: number;
+  station: "kitchen" | "counter";
+  ackKey?: string;
   label: string;
   payload: LocalReceiptPrintPayload;
 };
@@ -54,6 +56,20 @@ function toSafeIds(arr: unknown): number[] {
     .slice(0, 50);
 }
 
+function parseStationKeys(arr: unknown): Array<{ orderId: number; station: "kitchen" | "counter" }> {
+  const list = typeof arr === "string" ? [arr] : Array.isArray(arr) ? arr : [];
+  const out: Array<{ orderId: number; station: "kitchen" | "counter" }> = [];
+  for (const raw of list.slice(0, 60)) {
+    const str = String(raw ?? "");
+    const [idPart, stPart] = str.split(":");
+    const oid = Number(idPart);
+    if (!Number.isInteger(oid) || oid <= 0) continue;
+    const station: "kitchen" | "counter" = stPart === "counter" ? "counter" : "kitchen";
+    out.push({ orderId: oid, station });
+  }
+  return out;
+}
+
 export async function POST(request: Request) {
   const hwSettings = await getPosHardwareSettings();
   const headerToken = request.headers.get("x-bonj-bridge-token");
@@ -69,17 +85,21 @@ export async function POST(request: Request) {
 
   const body = (await request.json().catch(() => ({}))) as {
     action?: "claim" | "ack";
-    printedTicketIds?: number[];
-    printedOrderIds?: number[];
-    releaseTicketIds?: number[];
-    releaseOrderIds?: number[];
+    printedTicketIds?: unknown;
+    printedOrderIds?: unknown;
+    printedOrderKeys?: unknown;
+    releaseTicketIds?: unknown;
+    releaseOrderIds?: unknown;
+    releaseOrderKeys?: unknown;
   };
 
   if (body.action === "ack") {
     const printedTicketIds = toSafeIds(body.printedTicketIds);
-    const printedOrderIds = toSafeIds(body.printedOrderIds);
     const releaseTicketIds = toSafeIds(body.releaseTicketIds);
-    const releaseOrderIds = toSafeIds(body.releaseOrderIds);
+    const printedOrderKeys = parseStationKeys(body.printedOrderKeys);
+    const releaseOrderKeys = parseStationKeys(body.releaseOrderKeys);
+    const legacyPrintedOrderIds = toSafeIds(body.printedOrderIds);
+    const legacyReleaseOrderIds = toSafeIds(body.releaseOrderIds);
     const now = new Date();
 
     if (printedTicketIds.length > 0) {
@@ -96,18 +116,38 @@ export async function POST(request: Request) {
         .where(inArray(tableKitchenTickets.id, releaseTicketIds));
     }
 
-    for (const orderId of printedOrderIds) {
+    for (const item of printedOrderKeys) {
       await db.execute(sql`
-        insert into pos_printed_orders (order_id, claimed_at, printed_at)
-        values (${orderId}, now(), now())
-        on conflict (order_id) do update
+        insert into pos_printed_order_stations (order_id, prep_station, claimed_at, printed_at)
+        values (${item.orderId}, ${item.station}, now(), now())
+        on conflict (order_id, prep_station) do update
         set printed_at = now()
       `);
     }
 
-    for (const orderId of releaseOrderIds) {
+    for (const orderId of legacyPrintedOrderIds) {
       await db.execute(sql`
-        update pos_printed_orders
+        update pos_printed_order_stations
+        set printed_at = now()
+        where order_id = ${orderId}
+          and claimed_at is not null
+          and printed_at is null
+      `);
+    }
+
+    for (const item of releaseOrderKeys) {
+      await db.execute(sql`
+        update pos_printed_order_stations
+        set claimed_at = null
+        where order_id = ${item.orderId}
+          and prep_station = ${item.station}
+          and printed_at is null
+      `);
+    }
+
+    for (const orderId of legacyReleaseOrderIds) {
+      await db.execute(sql`
+        update pos_printed_order_stations
         set claimed_at = null
         where order_id = ${orderId}
           and printed_at is null
@@ -118,16 +158,30 @@ export async function POST(request: Request) {
   }
 
   // Default action: "claim"
-  if (!hwSettings.kitchenPrinterName) {
+  const hasKitchenPrinter = Boolean(hwSettings.kitchenPrinterName);
+  const hasCounterPrinter = Boolean(hwSettings.cashierPrinterName);
+  if (!hasKitchenPrinter && !hasCounterPrinter) {
     return utf8Json({ ok: true, jobs: [] });
   }
 
+  const activeStations: Array<"kitchen" | "counter"> = [];
+  if (hasKitchenPrinter) activeStations.push("kitchen");
+  if (hasCounterPrinter) activeStations.push("counter");
+
+  const stationSqlList =
+    activeStations.length === 2
+      ? sql`('kitchen', 'counter')`
+      : activeStations[0] === "counter"
+        ? sql`('counter')`
+        : sql`('kitchen')`;
+
   const jobs: KitchenPrintQueueJob[] = [];
 
-  // 1) Atomically claim unprinted table kitchen tickets (entered from waiter phone, smartphone admin, tablet, etc.)
+  // 1) Atomically claim unprinted table preparation tickets (both Mutfak & Tezgah)
   type ClaimedTicketRow = {
     id: number;
     ticket_number: number;
+    prep_station: string | null;
     actor_name: string;
     ticket_note: string | null;
     items_json: string;
@@ -144,10 +198,11 @@ export async function POST(request: Request) {
       select t.id
       from table_kitchen_tickets t
       where t.printed_at is null
+        and coalesce(t.prep_station, 'kitchen') in ${stationSqlList}
         and t.created_at > now() - interval '2 hours'
         and (t.print_claimed_at is null or t.print_claimed_at < now() - interval '25 seconds')
       order by t.id asc
-      limit 6
+      limit 8
       for update skip locked
     )
     update table_kitchen_tickets kt
@@ -159,6 +214,7 @@ export async function POST(request: Request) {
     returning
       kt.id,
       kt.ticket_number,
+      kt.prep_station,
       kt.actor_name,
       kt.note as ticket_note,
       kt.items_json,
@@ -193,16 +249,23 @@ export async function POST(request: Request) {
       continue;
     }
 
+    const station: "kitchen" | "counter" =
+      t.prep_station === "counter" ? "counter" : "kitchen";
+    const printerName =
+      station === "counter" ? hwSettings.cashierPrinterName : hwSettings.kitchenPrinterName;
     const createdAtIso =
       t.created_at instanceof Date ? t.created_at.toISOString() : String(t.created_at);
+    const stationLabel = station === "counter" ? "Tezgah Fişi" : "Mutfak Fişi";
 
     jobs.push({
       kind: "ticket",
       id: Number(t.id),
-      label: `${t.table_name} · Mutfak Fişi #${t.ticket_number}`,
+      station,
+      label: `${t.table_name} · ${stationLabel} #${t.ticket_number}`,
       payload: {
         target: "kitchen",
-        printerName: hwSettings.kitchenPrinterName,
+        prepStation: station,
+        printerName,
         paperWidthMm: hwSettings.paperWidthMm,
         tableZone: t.table_zone,
         tableName: t.table_name,
@@ -228,21 +291,24 @@ export async function POST(request: Request) {
     });
   }
 
-  // 2) Atomically claim unprinted customer smartphone orders (Online / Gel-Al / Masaya QR)
+  // 2) Atomically claim unprinted customer smartphone orders (Online / Gel-Al / Masaya QR) for BOTH stations
   if (hwSettings.autoPrintKitchenOnOrder) {
     await db.execute(sql`
-      insert into pos_printed_orders (order_id, claimed_at, printed_at)
-      select o.id, null, null
+      insert into pos_printed_order_stations (order_id, prep_station, claimed_at, printed_at)
+      select o.id, s.station, null, null
       from orders o
-      left join pos_printed_orders p on p.order_id = o.id
+      cross join (values ('kitchen'), ('counter')) as s(station)
+      left join pos_printed_order_stations p
+        on p.order_id = o.id and p.prep_station = s.station
       where o.status = 'new'
         and o.created_at > now() - interval '2 hours'
         and p.order_id is null
-      on conflict (order_id) do nothing
+      on conflict (order_id, prep_station) do nothing
     `);
 
-    type ClaimedOrderRow = {
+    type ClaimedOrderStationRow = {
       id: number;
+      prep_station: string;
       order_number: string;
       customer_name: string;
       fulfillment_type: string;
@@ -254,24 +320,27 @@ export async function POST(request: Request) {
 
     const claimedOrderRes = await db.execute(sql`
       with claimed as (
-        select p.order_id
-        from pos_printed_orders p
+        select p.order_id, p.prep_station
+        from pos_printed_order_stations p
         inner join orders o on o.id = p.order_id
         where p.printed_at is null
+          and p.prep_station in ${stationSqlList}
           and o.status in ('new', 'accepted', 'preparing')
           and o.created_at > now() - interval '2 hours'
           and (p.claimed_at is null or p.claimed_at < now() - interval '25 seconds')
-        order by p.order_id asc
-        limit 5
+        order by p.order_id asc, p.prep_station asc
+        limit 8
         for update skip locked
       )
-      update pos_printed_orders po
+      update pos_printed_order_stations po
       set claimed_at = now()
       from claimed, orders o
       where po.order_id = claimed.order_id
+        and po.prep_station = claimed.prep_station
         and o.id = po.order_id
       returning
         o.id,
+        po.prep_station,
         o.order_number,
         o.customer_name,
         o.fulfillment_type,
@@ -281,12 +350,12 @@ export async function POST(request: Request) {
         o.created_at
     `);
 
-    const claimedOrders = extractRows<ClaimedOrderRow>(claimedOrderRes).sort(
+    const claimedOrderStations = extractRows<ClaimedOrderStationRow>(claimedOrderRes).sort(
       (a, b) => Number(a.id) - Number(b.id),
     );
 
-    if (claimedOrders.length > 0) {
-      const orderIds = claimedOrders.map((o) => Number(o.id));
+    if (claimedOrderStations.length > 0) {
+      const orderIds = Array.from(new Set(claimedOrderStations.map((o) => Number(o.id))));
       const itemRows = await db
         .select({
           orderId: orderItems.orderId,
@@ -301,42 +370,35 @@ export async function POST(request: Request) {
         .where(inArray(orderItems.orderId, orderIds))
         .orderBy(asc(orderItems.id));
 
-      const kitchenItemsByOrder = new Map<
-        number,
-        Array<{
-          productName: string;
-          quantity: number;
-          unitPriceInKurus: number;
-          lineTotalInKurus: number;
-          note: string | null;
-        }>
-      >();
-
-      for (const row of itemRows) {
-        if (row.prepStation === "counter") continue;
-        const list = kitchenItemsByOrder.get(row.orderId) ?? [];
-        list.push({
-          productName: row.productName,
-          quantity: row.quantity,
-          unitPriceInKurus: row.unitPriceInKurus,
-          lineTotalInKurus: row.lineTotalInKurus,
-          note: null,
-        });
-        kitchenItemsByOrder.set(row.orderId, list);
-      }
-
-      for (const ord of claimedOrders) {
+      for (const ord of claimedOrderStations) {
         const oid = Number(ord.id);
-        const kItems = kitchenItemsByOrder.get(oid) ?? [];
-        if (kItems.length === 0) {
+        const station: "kitchen" | "counter" =
+          ord.prep_station === "counter" ? "counter" : "kitchen";
+        const stationItems = itemRows
+          .filter((row) =>
+            row.orderId === oid &&
+            (station === "counter" ? row.prepStation === "counter" : row.prepStation !== "counter"),
+          )
+          .map((row) => ({
+            productName: row.productName,
+            quantity: row.quantity,
+            unitPriceInKurus: row.unitPriceInKurus,
+            lineTotalInKurus: row.lineTotalInKurus,
+            note: null,
+          }));
+
+        if (stationItems.length === 0) {
           await db.execute(sql`
-            update pos_printed_orders
+            update pos_printed_order_stations
             set printed_at = now()
             where order_id = ${oid}
+              and prep_station = ${station}
           `);
           continue;
         }
 
+        const printerName =
+          station === "counter" ? hwSettings.cashierPrinterName : hwSettings.kitchenPrinterName;
         const createdAtIso =
           ord.created_at instanceof Date ? ord.created_at.toISOString() : String(ord.created_at);
         const tableZone =
@@ -353,10 +415,13 @@ export async function POST(request: Request) {
         jobs.push({
           kind: "order",
           id: oid,
-          label: tableName,
+          station,
+          ackKey: `${oid}:${station}`,
+          label: `${tableName} (${station === "counter" ? "Tezgah" : "Mutfak"})`,
           payload: {
             target: "kitchen",
-            printerName: hwSettings.kitchenPrinterName,
+            prepStation: station,
+            printerName,
             paperWidthMm: hwSettings.paperWidthMm,
             tableZone,
             tableName,
@@ -371,7 +436,7 @@ export async function POST(request: Request) {
             subtotalInKurus: Number(ord.total_in_kurus) || 0,
             discountInKurus: 0,
             totalInKurus: Number(ord.total_in_kurus) || 0,
-            items: kItems,
+            items: stationItems,
           },
         });
       }

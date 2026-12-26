@@ -43,6 +43,7 @@ export type AdminTableKitchenTicket = {
   tableId: number;
   sessionId: number;
   ticketNumber: number;
+  prepStation?: MenuPrepStation;
   actorName: string;
   note: string | null;
   items: AdminKitchenTicketItem[];
@@ -276,31 +277,61 @@ export async function ensureKitchenSchemaReady() {
       where printed_at is null
     `);
 
-    const printedOrdersCheck = await db.execute(sql`
+    const prepStationColCheck = await db.execute(sql`
+      select 1
+      from information_schema.columns
+      where table_schema = 'public'
+        and table_name = 'table_kitchen_tickets'
+        and column_name = 'prep_station'
+      limit 1
+    `);
+    const hadPrepStationCol = Array.isArray(prepStationColCheck)
+      ? prepStationColCheck.length > 0
+      : Array.isArray((prepStationColCheck as { rows?: unknown[] }).rows) &&
+        ((prepStationColCheck as { rows: unknown[] }).rows.length > 0);
+    await db.execute(sql`
+      alter table table_kitchen_tickets
+      add column if not exists prep_station varchar(24) not null default 'kitchen'
+    `);
+    if (!hadPrepStationCol) {
+      await db.execute(sql`
+        update table_session_items tsi
+        set kitchen_sent_quantity = tsi.quantity
+        from menu_items mi
+        where tsi.menu_item_id = mi.id
+          and mi.prep_station = 'counter'
+          and tsi.kitchen_sent_quantity = 0
+      `);
+    }
+
+    const printedStationOrdersCheck = await db.execute(sql`
       select 1
       from information_schema.tables
       where table_schema = 'public'
-        and table_name = 'pos_printed_orders'
+        and table_name = 'pos_printed_order_stations'
       limit 1
     `);
-    const hadPrintedOrdersTable = Array.isArray(printedOrdersCheck)
-      ? printedOrdersCheck.length > 0
-      : Array.isArray((printedOrdersCheck as { rows?: unknown[] }).rows) &&
-        ((printedOrdersCheck as { rows: unknown[] }).rows.length > 0);
+    const hadPrintedStationOrdersTable = Array.isArray(printedStationOrdersCheck)
+      ? printedStationOrdersCheck.length > 0
+      : Array.isArray((printedStationOrdersCheck as { rows?: unknown[] }).rows) &&
+        ((printedStationOrdersCheck as { rows: unknown[] }).rows.length > 0);
     await db.execute(sql`
-      create table if not exists pos_printed_orders (
-        order_id integer primary key references orders(id) on delete cascade,
+      create table if not exists pos_printed_order_stations (
+        order_id integer not null references orders(id) on delete cascade,
+        prep_station varchar(24) not null,
         claimed_at timestamptz,
-        printed_at timestamptz
+        printed_at timestamptz,
+        primary key (order_id, prep_station)
       )
     `);
-    if (!hadPrintedOrdersTable) {
+    if (!hadPrintedStationOrdersTable) {
       await db.execute(sql`
-        insert into pos_printed_orders (order_id, claimed_at, printed_at)
-        select id, created_at, created_at
-        from orders
-        where created_at < now() - interval '60 seconds'
-        on conflict (order_id) do nothing
+        insert into pos_printed_order_stations (order_id, prep_station, claimed_at, printed_at)
+        select o.id, s.station, o.created_at, o.created_at
+        from orders o
+        cross join (values ('kitchen'), ('counter')) as s(station)
+        where o.created_at < now() - interval '60 seconds'
+        on conflict (order_id, prep_station) do nothing
       `);
     }
     await db.execute(sql`
@@ -516,6 +547,7 @@ export async function getAdminTablesSnapshot(): Promise<AdminTablesSnapshot> {
       tableId: row.tableId,
       sessionId: row.sessionId,
       ticketNumber: row.ticketNumber,
+      prepStation: row.prepStation === "counter" ? "counter" : "kitchen",
       actorName: row.actorName,
       note: row.note ?? null,
       items: parsedItems,
