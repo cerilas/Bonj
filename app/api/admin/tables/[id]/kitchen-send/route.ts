@@ -24,10 +24,15 @@ export async function POST(
     itemIds?: number[];
     note?: string;
     customOrderText?: string;
+    actorName?: string;
   };
 
   const ticketNote = String(body.note ?? "").trim().slice(0, 300) || null;
   const customOrderText = String(body.customOrderText ?? "").trim().slice(0, 200) || null;
+  const effectiveActorName =
+    operator.actorType === "admin" && typeof body.actorName === "string" && body.actorName.trim()
+      ? body.actorName.trim().slice(0, 80)
+      : operator.actorName;
   const filterItemIds = Array.isArray(body.itemIds)
     ? body.itemIds.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0)
     : null;
@@ -144,7 +149,7 @@ export async function POST(
         tableId,
         sessionId: session.id,
         ticketNumber: nextTicketNumber,
-        actorName: operator.actorName,
+        actorName: effectiveActorName,
         note: ticketNote,
         itemsJson: JSON.stringify(deltaItems),
       })

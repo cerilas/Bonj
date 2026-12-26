@@ -998,23 +998,30 @@ export function AdminDashboard({
           ? ev.items.filter((it) => it.prepStation !== "counter")
           : ev.items;
         let printTableName = tableName;
+        let printTicketNumber: number | null = !isOrder ? (ev.ticketNumber ?? null) : null;
         let printNote = ev.note;
         let printOpenedAt = ev.createdAt;
-        let printGuestCount = 1;
-        let printCustomerName: string | null = isOrder ? ev.customerName : ev.actorName;
+        let printGuestCount = !isOrder && ev.guestCount ? ev.guestCount : 1;
+        let printCustomerName: string | null = isOrder ? ev.customerName : (ev.customerName ?? null);
+        let printActorName: string | null = isOrder
+          ? ev.fulfillmentType === "table"
+            ? "QR Masa"
+            : "Online Sipariş"
+          : ev.actorName;
 
         if (!isOrder && ev.action === "add_item") {
           try {
             const ksRes = await fetch(`/api/admin/tables/${ev.tableId}/kitchen-send`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({}),
+              body: JSON.stringify({ actorName: ev.actorName }),
             });
             if (ksRes.ok) {
               const ksData = (await ksRes.json()) as {
                 nothingPending?: boolean;
                 ticket?: {
                   ticketNumber: number;
+                  actorName?: string;
                   note: string | null;
                   createdAt: string;
                   items: Array<{
@@ -1033,11 +1040,13 @@ export function AdminDashboard({
               if (ksData.nothingPending || !ksData.ticket || ksData.ticket.items.length === 0) {
                 return;
               }
-              printTableName = `${tableName} · Fiş #${ksData.ticket.ticketNumber}`;
+              printTableName = tableName;
+              printTicketNumber = ksData.ticket.ticketNumber;
+              printActorName = ev.actorName || ksData.ticket.actorName || "Garson";
               printNote = ksData.ticket.note ?? ksData.session?.note ?? ev.note;
               printOpenedAt = ksData.ticket.createdAt || ev.createdAt;
               printGuestCount = ksData.session?.guestCount ?? 1;
-              printCustomerName = ksData.session?.customerName ?? ev.actorName;
+              printCustomerName = ksData.session?.customerName ?? null;
               itemsToPrint = ksData.ticket.items.map((it) => ({
                 productName: it.productName,
                 quantity: it.quantity,
@@ -1063,6 +1072,8 @@ export function AdminDashboard({
           closedAt: null,
           guestCount: printGuestCount,
           customerName: printCustomerName,
+          actorName: printActorName,
+          ticketNumber: printTicketNumber,
           note: printNote,
           paymentMethod: null,
           subtotalInKurus: isOrder ? ev.totalInKurus : 0,
@@ -1142,7 +1153,7 @@ export function AdminDashboard({
               createdAt: ev.createdAt,
               event: ev,
             });
-            if (ev.action === "add_item") {
+            if (ev.action === "add_item" || ev.action === "kitchen_send") {
               enqueueKitchenAutoPrint(ev, key);
             }
           }
@@ -2810,6 +2821,8 @@ export function AdminDashboard({
                       closedAt: null,
                       guestCount: 1,
                       customerName: selectedOrder.customerName,
+                      actorName:
+                        selectedOrder.fulfillmentType === "table" ? "QR Masa" : "Online Sipariş",
                       note: selectedOrder.note || null,
                       paymentMethod: selectedOrder.paymentStatus,
                       subtotalInKurus: selectedOrder.totalInKurus,
@@ -2844,6 +2857,8 @@ export function AdminDashboard({
                       closedAt: null,
                       guestCount: 1,
                       customerName: selectedOrder.customerName,
+                      actorName:
+                        selectedOrder.fulfillmentType === "table" ? "QR Masa" : "Online Sipariş",
                       note: selectedOrder.note || null,
                       paymentMethod: selectedOrder.paymentStatus,
                       subtotalInKurus: selectedOrder.totalInKurus,

@@ -461,11 +461,13 @@ export function AdminTablesPanel({
       printerName: hwSettings.kitchenPrinterName,
       paperWidthMm: hwSettings.paperWidthMm ?? 80,
       tableZone: table.zone,
-      tableName: `${table.name} · Fiş #${ticket.ticketNumber}`,
+      tableName: table.name,
       openedAt: ticket.createdAt || sessionMeta?.openedAt || new Date().toISOString(),
       closedAt: null,
       guestCount: sessionMeta?.guestCount ?? 1,
-      customerName: sessionMeta?.customerName ?? ticket.actorName,
+      customerName: sessionMeta?.customerName ?? null,
+      actorName: ticket.actorName || "Kasa",
+      ticketNumber: ticket.ticketNumber,
       note: ticket.note ?? sessionMeta?.note ?? null,
       paymentMethod: null,
       subtotalInKurus: 0,
@@ -543,21 +545,34 @@ export function AdminTablesPanel({
     }
   }
 
-  async function handleSaveItemNote(itemId: number) {
+  async function handleSaveItemNote(itemId: number, alsoSendToKitchen = false) {
     if (busy) return;
+    const noteTrimmed = editingNoteValue.trim();
+    const targetItem = selectedTable?.activeSession?.items.find((it) => it.id === itemId);
     setBusy(true);
     setError("");
     try {
       const res = await fetch(`/api/admin/tables/session-items/${itemId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ note: editingNoteValue.trim() }),
+        body: JSON.stringify({ note: noteTrimmed }),
       });
       if (!res.ok) throw new Error("Ürün notu kaydedilemedi.");
       setEditingNoteItemId(null);
       setEditingNoteValue("");
+      if (alsoSendToKitchen && selectedTable && noteTrimmed && targetItem) {
+        await sendDeltaToKitchen(selectedTable.id, {
+          customOrderText: `NOT GÜNCELLEME: ${targetItem.productName}`,
+          note: noteTrimmed,
+          forcePrintNotice: true,
+        });
+      }
       await loadSnapshot();
-      flashNotice("Ürün mutfak notu kaydedildi.");
+      flashNotice(
+        alsoSendToKitchen && noteTrimmed
+          ? "Ürün notu kaydedildi ve mutfağa iletildi."
+          : "Ürün mutfak notu kaydedildi.",
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ürün notu kaydedilemedi.");
     } finally {
@@ -1979,10 +1994,22 @@ export function AdminTablesPanel({
                     + Özel Kalem
                   </button>
                 </div>
-                <div className="admin-pos-pre-note-row">
+                <div className={`admin-pos-pre-note-row ${itemNoteDraft.trim() ? "has-note" : ""}`}>
+                  <div className="admin-pos-pre-note-head">
+                    <span>Mutfak Notu (Ürüne dokunmadan önce yazın veya seçin)</span>
+                    {itemNoteDraft.trim() ? (
+                      <button
+                        type="button"
+                        className="admin-pos-pre-note-clear"
+                        onClick={() => setItemNoteDraft("")}
+                      >
+                        Temizle
+                      </button>
+                    ) : null}
+                  </div>
                   <input
                     type="text"
-                    placeholder="Sonraki ürüne mutfak notu ekle (Örn: az tuzlu, bol yağlı…)"
+                    placeholder="Örn: tuzsuz olmalı, az şekerli, sıcak servis…"
                     value={itemNoteDraft}
                     onChange={(e) => setItemNoteDraft(e.target.value)}
                   />
@@ -2327,10 +2354,20 @@ export function AdminTablesPanel({
                                   <button
                                     type="button"
                                     disabled={busy}
-                                    onClick={() => void handleSaveItemNote(item.id)}
+                                    onClick={() => void handleSaveItemNote(item.id, false)}
                                   >
                                     Kaydet
                                   </button>
+                                  {!isCounter && sentQty > 0 && editingNoteValue.trim() ? (
+                                    <button
+                                      type="button"
+                                      className="is-send-note"
+                                      disabled={busy}
+                                      onClick={() => void handleSaveItemNote(item.id, true)}
+                                    >
+                                      Kaydet &amp; Mutfağa İlet
+                                    </button>
+                                  ) : null}
                                   <button
                                     type="button"
                                     onClick={() => {

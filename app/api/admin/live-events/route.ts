@@ -1,7 +1,15 @@
 import { and, asc, eq, gt, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { cafeTables, menuItems, orderItems, orders, tableActivityLogs, tableSessions } from "@/db/schema";
+import {
+  cafeTables,
+  menuItems,
+  orderItems,
+  orders,
+  tableActivityLogs,
+  tableKitchenTickets,
+  tableSessions,
+} from "@/db/schema";
 import { getCurrentAdmin } from "@/lib/admin-auth";
 import { ensureKitchenSchemaReady } from "@/lib/admin-tables";
 
@@ -42,6 +50,9 @@ export type AdminLiveEvent =
       action: string;
       summary: string;
       note: string | null;
+      ticketNumber?: number | null;
+      guestCount?: number | null;
+      customerName?: string | null;
       createdAt: string;
       items: LiveOrderItem[];
     };
@@ -133,9 +144,12 @@ export async function GET(request: Request) {
     .select({
       id: tableActivityLogs.id,
       tableId: tableActivityLogs.tableId,
+      sessionId: tableActivityLogs.sessionId,
       tableName: cafeTables.name,
       tableZone: cafeTables.zone,
       sessionNote: tableSessions.note,
+      sessionGuestCount: tableSessions.guestCount,
+      sessionCustomerName: tableSessions.customerName,
       actorName: tableActivityLogs.actorName,
       actorRole: tableActivityLogs.actorRole,
       action: tableActivityLogs.action,
@@ -149,11 +163,31 @@ export async function GET(request: Request) {
       and(
         gt(tableActivityLogs.createdAt, since),
         eq(tableActivityLogs.actorType, "staff"),
-        inArray(tableActivityLogs.action, ["open", "add_item"]),
+        inArray(tableActivityLogs.action, ["open", "add_item", "kitchen_send"]),
       ),
     )
     .orderBy(asc(tableActivityLogs.createdAt))
     .limit(25);
+
+  const kitchenSendSessionIds = Array.from(
+    new Set(
+      staffTableLogs
+        .filter((l) => l.action === "kitchen_send" && l.sessionId)
+        .map((l) => l.sessionId as number),
+    ),
+  );
+
+  const staffTickets = kitchenSendSessionIds.length
+    ? await db
+        .select()
+        .from(tableKitchenTickets)
+        .where(inArray(tableKitchenTickets.sessionId, kitchenSendSessionIds))
+    : [];
+
+  const ticketBySessionAndNum = new Map<string, (typeof staffTickets)[number]>();
+  for (const t of staffTickets) {
+    ticketBySessionAndNum.set(`${t.sessionId}:${t.ticketNumber}`, t);
+  }
 
   const events: AdminLiveEvent[] = [
     ...newOrders.map((o) => ({
@@ -170,20 +204,57 @@ export async function GET(request: Request) {
       createdAt: o.createdAt.toISOString(),
       items: itemsByOrderId.get(o.id) ?? [],
     })),
-    ...staffTableLogs.map((l) => ({
-      kind: "staff_table" as const,
-      id: l.id,
-      tableId: l.tableId,
-      tableName: l.tableName,
-      tableZone: l.tableZone,
-      actorName: l.actorName,
-      actorRole: l.actorRole,
-      action: l.action,
-      summary: l.summary,
-      note: l.sessionNote ?? null,
-      createdAt: l.createdAt.toISOString(),
-      items: l.action === "add_item" ? parseStaffAddedItem(l.summary) : [],
-    })),
+    ...staffTableLogs.map((l) => {
+      let ticketNumber: number | null = null;
+      let eventNote: string | null = l.sessionNote ?? null;
+      let eventItems: LiveOrderItem[] = l.action === "add_item" ? parseStaffAddedItem(l.summary) : [];
+
+      if (l.action === "kitchen_send" && l.sessionId) {
+        const numMatch = l.summary.match(/Mutfak Fişi #(\d+)/i);
+        const parsedNum = numMatch ? Number(numMatch[1]) : null;
+        if (parsedNum) {
+          ticketNumber = parsedNum;
+          const matchedTicket = ticketBySessionAndNum.get(`${l.sessionId}:${parsedNum}`);
+          if (matchedTicket) {
+            eventNote = matchedTicket.note ?? l.sessionNote ?? null;
+            try {
+              const rawItems = JSON.parse(matchedTicket.itemsJson) as Array<{
+                productName: string;
+                quantity: number;
+                note?: string | null;
+              }>;
+              eventItems = rawItems.map((it) => ({
+                productName: it.productName,
+                quantity: it.quantity,
+                unitPriceInKurus: 0,
+                lineTotalInKurus: 0,
+                note: it.note ?? null,
+              }));
+            } catch {
+              eventItems = [];
+            }
+          }
+        }
+      }
+
+      return {
+        kind: "staff_table" as const,
+        id: l.id,
+        tableId: l.tableId,
+        tableName: l.tableName,
+        tableZone: l.tableZone,
+        actorName: l.actorName,
+        actorRole: l.actorRole,
+        action: l.action,
+        summary: l.summary,
+        note: eventNote,
+        ticketNumber,
+        guestCount: l.sessionGuestCount ?? null,
+        customerName: l.sessionCustomerName ?? null,
+        createdAt: l.createdAt.toISOString(),
+        items: eventItems,
+      };
+    }),
   ].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
   return NextResponse.json({

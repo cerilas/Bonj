@@ -31,6 +31,8 @@ export type LocalReceiptPrintPayload = {
   closedAt: string | null;
   guestCount: number;
   customerName: string | null;
+  actorName?: string | null;
+  ticketNumber?: number | null;
   note: string | null;
   paymentMethod: string | null;
   subtotalInKurus: number;

@@ -352,7 +352,7 @@ function Resolve-NetworkPrinter {
 function ConvertTo-EscPosBytes {
     param([string]$Text)
     if (-not $Text) { return [byte[]]@() }
-    $clean = $Text.Replace([string][char]0x20BA, " TL").Replace([string][char]0x2014, "-").Replace([string][char]0x2013, "-").Replace([string][char]0x00B7, "-")
+    $clean = $Text.Replace([string][char]0x20BA, " TL").Replace([string][char]0x2014, "-").Replace([string][char]0x2013, "-").Replace([string][char]0x00B7, "-").Replace([string][char]0x00D7, "x")
     $bytes = New-Object 'System.Collections.Generic.List[byte]'
     foreach ($ch in $clean.ToCharArray()) {
         $code = [int]$ch
@@ -441,20 +441,27 @@ function Invoke-EscPosTcpPrint {
         [int]$Port = 9100,
         [int]$PaperWidthMm = 80,
         [string[]]$Lines,
-        [string]$TitleLine
+        [string]$TitleLine,
+        [switch]$SkipLogo
     )
 
     $buf = New-Object 'System.Collections.Generic.List[byte]'
     # ESC @ init + ESC t 18 (PC857 Turkish)
     $buf.AddRange([byte[]]@(0x1B, 0x40, 0x1B, 0x74, 0x12))
 
-    $logoFile = Join-Path $scriptDir "bonj-logo.png"
-    $raster = Convert-LogoToEscPosRaster -LogoPath $logoFile -PaperWidthMm $PaperWidthMm
-    if ($raster.Length -gt 0) {
-        $buf.AddRange([byte[]]@(0x1B, 0x61, 0x01)) # Center
-        $buf.AddRange($raster)
-        $buf.Add(0x0A)
-        $buf.AddRange([byte[]]@(0x1B, 0x61, 0x00)) # Left
+    if (-not $SkipLogo) {
+        $logoFile = Join-Path $scriptDir "bonj-logo.png"
+        $raster = Convert-LogoToEscPosRaster -LogoPath $logoFile -PaperWidthMm $PaperWidthMm
+        if ($raster.Length -gt 0) {
+            $buf.AddRange([byte[]]@(0x1B, 0x61, 0x01)) # Center
+            $buf.AddRange($raster)
+            $buf.Add(0x0A)
+            $buf.AddRange([byte[]]@(0x1B, 0x61, 0x00)) # Left
+        } elseif ($TitleLine) {
+            $buf.AddRange([byte[]]@(0x1B, 0x61, 0x01, 0x1B, 0x45, 0x01))
+            $buf.AddRange((ConvertTo-EscPosBytes -Text $TitleLine))
+            $buf.AddRange([byte[]]@(0x0A, 0x1B, 0x45, 0x00, 0x1B, 0x61, 0x00))
+        }
     } elseif ($TitleLine) {
         $buf.AddRange([byte[]]@(0x1B, 0x61, 0x01, 0x1B, 0x45, 0x01))
         $buf.AddRange((ConvertTo-EscPosBytes -Text $TitleLine))
@@ -462,19 +469,44 @@ function Invoke-EscPosTcpPrint {
     }
 
     foreach ($line in $Lines) {
-        if ($line -like "BOLD:*") {
-            $txt = $line.Substring(5)
-            $buf.AddRange([byte[]]@(0x1B, 0x45, 0x01))
+        if ($line -like "CENTERBIG:*") {
+            $txt = $line.Substring(10)
+            $buf.AddRange([byte[]]@(0x1B, 0x61, 0x01, 0x1D, 0x21, 0x11, 0x1B, 0x45, 0x01))
             $buf.AddRange((ConvertTo-EscPosBytes -Text $txt))
-            $buf.AddRange([byte[]]@(0x1B, 0x45, 0x00, 0x0A))
+            $buf.AddRange([byte[]]@(0x0A, 0x1B, 0x45, 0x00, 0x1D, 0x21, 0x00, 0x1B, 0x61, 0x00))
+        } elseif ($line -like "CENTERBOLD:*") {
+            $txt = $line.Substring(11)
+            $buf.AddRange([byte[]]@(0x1B, 0x61, 0x01, 0x1B, 0x45, 0x01))
+            $buf.AddRange((ConvertTo-EscPosBytes -Text $txt))
+            $buf.AddRange([byte[]]@(0x0A, 0x1B, 0x45, 0x00, 0x1B, 0x61, 0x00))
+        } elseif ($line -like "CENTER:*") {
+            $txt = $line.Substring(7)
+            $buf.AddRange([byte[]]@(0x1B, 0x61, 0x01))
+            $buf.AddRange((ConvertTo-EscPosBytes -Text $txt))
+            $buf.AddRange([byte[]]@(0x0A, 0x1B, 0x61, 0x00))
+        } elseif ($line -like "BIG:*") {
+            $txt = $line.Substring(4)
+            $buf.AddRange([byte[]]@(0x1B, 0x61, 0x00, 0x1D, 0x21, 0x01, 0x1B, 0x45, 0x01))
+            $buf.AddRange((ConvertTo-EscPosBytes -Text $txt))
+            $buf.AddRange([byte[]]@(0x0A, 0x1B, 0x45, 0x00, 0x1D, 0x21, 0x00))
+        } elseif ($line -like "BOLD:*") {
+            $txt = $line.Substring(5)
+            $buf.AddRange([byte[]]@(0x1B, 0x61, 0x00, 0x1B, 0x45, 0x01))
+            $buf.AddRange((ConvertTo-EscPosBytes -Text $txt))
+            $buf.AddRange([byte[]]@(0x0A, 0x1B, 0x45, 0x00))
         } else {
+            $buf.AddRange([byte[]]@(0x1B, 0x61, 0x00))
             $buf.AddRange((ConvertTo-EscPosBytes -Text $line))
             $buf.Add(0x0A)
         }
     }
 
-    # Feed ~3.6cm (10 lines) cleanly then partial auto-cut
-    $buf.AddRange([byte[]]@(0x1B, 0x64, 0x0A, 0x1D, 0x56, 0x42, 0x03))
+    # 9 LFs (~3.6cm white margin) + 1-dot anchor (prevents firmware blank-skip) + 5 LFs (clears cutter offset) + cut
+    $buf.AddRange([byte[]]@(0x1B, 0x61, 0x00, 0x1D, 0x21, 0x00, 0x1B, 0x45, 0x00))
+    for ($fi = 0; $fi -lt 9; $fi++) { $buf.Add(0x0A) }
+    $buf.AddRange([byte[]]@(0x1B, 0x61, 0x01, 0x2E, 0x0A, 0x1B, 0x61, 0x00))
+    for ($fi = 0; $fi -lt 5; $fi++) { $buf.Add(0x0A) }
+    $buf.AddRange([byte[]]@(0x1D, 0x56, 0x42, 0x00))
 
     $payload = $buf.ToArray()
     $client = New-Object System.Net.Sockets.TcpClient
@@ -758,7 +790,8 @@ function Invoke-ThermalPrint {
         [string]$PrinterName,
         [int]$PaperWidthMm,
         [string[]]$Lines,
-        [string]$TitleLine
+        [string]$TitleLine,
+        [switch]$SkipLogo
     )
 
     if (-not $PrinterName) {
@@ -768,13 +801,13 @@ function Invoke-ThermalPrint {
     $netPrinter = Resolve-NetworkPrinter -PrinterName $PrinterName
     if ($netPrinter) {
         $npPort = if ($netPrinter.port) { [int]$netPrinter.port } else { 9100 }
-        Invoke-EscPosTcpPrint -HostAddress ([string]$netPrinter.host) -Port $npPort -PaperWidthMm $PaperWidthMm -TitleLine $TitleLine -Lines $Lines
+        Invoke-EscPosTcpPrint -HostAddress ([string]$netPrinter.host) -Port $npPort -PaperWidthMm $PaperWidthMm -TitleLine $TitleLine -Lines $Lines -SkipLogo:$SkipLogo
         return
     }
 
     $logoFile = Join-Path $scriptDir "bonj-logo.png"
     $logoImg = $null
-    if (Test-Path $logoFile) {
+    if ((-not $SkipLogo) -and (Test-Path $logoFile)) {
         try {
             $logoImg = [System.Drawing.Image]::FromFile($logoFile)
         } catch {
@@ -782,10 +815,10 @@ function Invoke-ThermalPrint {
         }
     }
 
-    $widthHundredths = if ($PaperWidthMm -eq 58) { 192 } else { 280 }
-    $marginL = 4
-    $marginR = 4
-    $marginT = 1
+    $widthHundredths = if ($PaperWidthMm -eq 58) { 196 } else { 284 }
+    $marginL = 2
+    $marginR = 2
+    $marginT = 0
     $marginB = 12
     $contentW = [float]($widthHundredths - $marginL - $marginR)
 
@@ -798,9 +831,10 @@ function Invoke-ThermalPrint {
 
     $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
 
-    $fontTitle = New-Object System.Drawing.Font("Consolas", 10.5, [System.Drawing.FontStyle]::Bold)
-    $fontBody = New-Object System.Drawing.Font("Consolas", 8.5, [System.Drawing.FontStyle]::Regular)
-    $fontBold = New-Object System.Drawing.Font("Consolas", 9, [System.Drawing.FontStyle]::Bold)
+    $fontCenterBig = New-Object System.Drawing.Font("Consolas", 11.5, [System.Drawing.FontStyle]::Bold)
+    $fontTitle = New-Object System.Drawing.Font("Consolas", 9.0, [System.Drawing.FontStyle]::Bold)
+    $fontBody = New-Object System.Drawing.Font("Consolas", 7.2, [System.Drawing.FontStyle]::Regular)
+    $fontBold = New-Object System.Drawing.Font("Consolas", 7.2, [System.Drawing.FontStyle]::Bold)
 
     $fmtCenter = New-Object System.Drawing.StringFormat
     $fmtCenter.Alignment = [System.Drawing.StringAlignment]::Center
@@ -814,31 +848,40 @@ function Invoke-ThermalPrint {
 
     $measureY = [float]$marginT
     if ($logoImg) {
-        $drawW = [Math]::Min($contentW * 0.56, 138.0)
+        $drawW = [Math]::Min($contentW * 0.50, 128.0)
         $drawH = $drawW * ($logoImg.Height / [double]$logoImg.Width)
-        $measureY += ([float]$drawH + 4)
+        $measureY += ([float]$drawH + 2)
     } elseif ($TitleLine) {
         $titleSize = $measureG.MeasureString($TitleLine, $fontTitle, [int]$contentW, $fmtCenter)
-        $measureY += ($titleSize.Height + 6)
+        $measureY += ($titleSize.Height + 4)
     }
 
     foreach ($line in $Lines) {
-        if ($line -like "BOLD:*") {
-            $txt = $line.Substring(5)
-            $sz = $measureG.MeasureString($txt, $fontBold, [int]$contentW, $fmtLeft)
-            $h = [Math]::Max(17, ($sz.Height + 3))
-            $measureY += ($h + 2)
-        } else {
-            $sz = $measureG.MeasureString($line, $fontBody, [int]$contentW, $fmtLeft)
-            $h = [Math]::Max(14, ($sz.Height + 2))
-            $measureY += ($h + 2)
+        $f = $fontBody
+        $fmt = $fmtLeft
+        $txt = $line
+        $minH = 13
+        $padY = 1
+        if ($line -like "CENTERBIG:*") {
+            $txt = $line.Substring(10); $f = $fontCenterBig; $fmt = $fmtCenter; $minH = 22; $padY = 4
+        } elseif ($line -like "CENTERBOLD:*") {
+            $txt = $line.Substring(11); $f = $fontBold; $fmt = $fmtCenter; $minH = 15; $padY = 2
+        } elseif ($line -like "CENTER:*") {
+            $txt = $line.Substring(7); $f = $fontBody; $fmt = $fmtCenter; $minH = 13; $padY = 2
+        } elseif ($line -like "BIG:*") {
+            $txt = $line.Substring(4); $f = $fontTitle; $fmt = $fmtLeft; $minH = 18; $padY = 3
+        } elseif ($line -like "BOLD:*") {
+            $txt = $line.Substring(5); $f = $fontBold; $fmt = $fmtLeft; $minH = 15; $padY = 2
         }
+        $sz = $measureG.MeasureString($txt, $f, [int]$contentW, $fmt)
+        $h = [Math]::Max($minH, ($sz.Height + 2))
+        $measureY += ($h + $padY)
     }
 
     $measureG.Dispose()
     $measureBmp.Dispose()
 
-    $exactHeight = [int][Math]::Ceiling($measureY + 150)
+    $exactHeight = [int][Math]::Ceiling($measureY + 170)
     $paperSize = New-Object System.Drawing.Printing.PaperSize("BonjThermal", $widthHundredths, [Math]::Max(340, $exactHeight))
     $doc.DefaultPageSettings.PaperSize = $paperSize
     $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins($marginL, $marginR, $marginT, $marginB)
@@ -853,38 +896,45 @@ function Invoke-ThermalPrint {
         $brush = [System.Drawing.Brushes]::Black
 
         if ($logoImg) {
-            $drawW = [Math]::Min($w * 0.56, 138.0)
+            $drawW = [Math]::Min($w * 0.50, 128.0)
             $drawH = $drawW * ($logoImg.Height / [double]$logoImg.Width)
             $drawX = $x + (($w - $drawW) / 2.0)
             $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
             $g.DrawImage($logoImg, [float]$drawX, [float]$y, [float]$drawW, [float]$drawH)
-            $y += ([float]$drawH + 4)
+            $y += ([float]$drawH + 2)
         } elseif ($TitleLine) {
             $titleSize = $g.MeasureString($TitleLine, $fontTitle, [int]$w, $fmtCenter)
             $rect = New-Object System.Drawing.RectangleF($x, $y, $w, ($titleSize.Height + 4))
             $g.DrawString($TitleLine, $fontTitle, $brush, $rect, $fmtCenter)
-            $y += ($titleSize.Height + 6)
+            $y += ($titleSize.Height + 4)
         }
 
         foreach ($line in $Lines) {
-            if ($line -like "BOLD:*") {
-                $txt = $line.Substring(5)
-                $sz = $g.MeasureString($txt, $fontBold, [int]$w, $fmtLeft)
-                $h = [Math]::Max(17, ($sz.Height + 3))
-                $rect = New-Object System.Drawing.RectangleF($x, $y, $w, $h)
-                $g.DrawString($txt, $fontBold, $brush, $rect, $fmtLeft)
-                $y += ($h + 2)
-            } else {
-                $sz = $g.MeasureString($line, $fontBody, [int]$w, $fmtLeft)
-                $h = [Math]::Max(14, ($sz.Height + 2))
-                $rect = New-Object System.Drawing.RectangleF($x, $y, $w, $h)
-                $g.DrawString($line, $fontBody, $brush, $rect, $fmtLeft)
-                $y += ($h + 2)
+            $f = $fontBody
+            $fmt = $fmtLeft
+            $txt = $line
+            $minH = 13
+            $padY = 1
+            if ($line -like "CENTERBIG:*") {
+                $txt = $line.Substring(10); $f = $fontCenterBig; $fmt = $fmtCenter; $minH = 22; $padY = 4
+            } elseif ($line -like "CENTERBOLD:*") {
+                $txt = $line.Substring(11); $f = $fontBold; $fmt = $fmtCenter; $minH = 15; $padY = 2
+            } elseif ($line -like "CENTER:*") {
+                $txt = $line.Substring(7); $f = $fontBody; $fmt = $fmtCenter; $minH = 13; $padY = 2
+            } elseif ($line -like "BIG:*") {
+                $txt = $line.Substring(4); $f = $fontTitle; $fmt = $fmtLeft; $minH = 18; $padY = 3
+            } elseif ($line -like "BOLD:*") {
+                $txt = $line.Substring(5); $f = $fontBold; $fmt = $fmtLeft; $minH = 15; $padY = 2
             }
+            $sz = $g.MeasureString($txt, $f, [int]$w, $fmt)
+            $h = [Math]::Max($minH, ($sz.Height + 2))
+            $rect = New-Object System.Drawing.RectangleF($x, $y, $w, $h)
+            $g.DrawString($txt, $f, $brush, $rect, $fmt)
+            $y += ($h + $padY)
         }
 
-        # Anchor >=3.2cm (125 hundredths) below footer so thermal cutters never clip bottom content
-        $feedRect = New-Object System.Drawing.RectangleF($x, ($y + 125), $w, 12)
+        # Anchor >=3.6cm (142 hundredths) below footer so thermal cutters never clip bottom content
+        $feedRect = New-Object System.Drawing.RectangleF($x, ($y + 142), $w, 12)
         $g.DrawString(".", $fontBody, $brush, $feedRect, $fmtCenter)
 
         $ev.HasMorePages = $false
@@ -896,6 +946,7 @@ function Invoke-ThermalPrint {
         if ($logoImg) { $logoImg.Dispose() }
         $fmtCenter.Dispose()
         $fmtLeft.Dispose()
+        $fontCenterBig.Dispose()
         $fontTitle.Dispose()
         $fontBody.Dispose()
         $fontBold.Dispose()
@@ -903,79 +954,157 @@ function Invoke-ThermalPrint {
     }
 }
 
+function Wrap-ReceiptText {
+    param(
+        [string]$Text,
+        [int]$MaxCols = 48
+    )
+    if (-not $Text) { return @() }
+    $clean = ($Text -replace "\s+", " ").Trim()
+    if (-not $clean) { return @() }
+    $out = New-Object 'System.Collections.Generic.List[string]'
+    while ($clean.Length -gt $MaxCols) {
+        $splitAt = $clean.LastIndexOf(" ", $MaxCols)
+        if ($splitAt -le 0) { $splitAt = $MaxCols }
+        $out.Add($clean.Substring(0, $splitAt).TrimEnd())
+        $clean = $clean.Substring($splitAt).TrimStart()
+    }
+    if ($clean.Length -gt 0) {
+        $out.Add($clean)
+    }
+    return $out.ToArray()
+}
+
+function Format-ReceiptTimestamp {
+    param([string]$IsoValue)
+    if ($IsoValue) {
+        try {
+            $dto = [DateTimeOffset]::Parse($IsoValue)
+            return $dto.ToLocalTime().ToString("dd.MM.yyyy HH:mm")
+        } catch {}
+    }
+    return (Get-Date).ToString("dd.MM.yyyy HH:mm")
+}
+
 function Build-ReceiptLines {
     param($Payload, [int]$PaperWidthMm)
     $isKitchen = ($Payload.target -eq "kitchen")
-    $cols = if ($PaperWidthMm -eq 58) { 26 } else { 38 }
-    $sep = "-" * $cols
-    $lines = @()
+    $cols = if ($PaperWidthMm -eq 58) { 28 } else { 44 }
+    $padL = "  "
+    $eqSep = "CENTER:" + ("=" * $cols)
+    $dashSep = "CENTER:" + ("-" * $cols)
+    $lines = New-Object 'System.Collections.Generic.List[string]'
 
-    $nowStr = (Get-Date).ToString("dd.MM.yyyy HH:mm")
+    $orderTimeStr = Format-ReceiptTimestamp -IsoValue ([string]$Payload.openedAt)
+    $actorLabel = if ($Payload.actorName) { [string]$Payload.actorName } else { "Kasa" }
+
     if ($isKitchen) {
-        $lines += "BOLD:MUTFAK / HAZIRLIK FISI"
-        $lines += "BOLD:$($Payload.tableZone) - $($Payload.tableName)"
-        $lines += "Saat: $nowStr"
-        if ($Payload.customerName) {
-            $lines += "Musteri: $($Payload.customerName)"
+        $lines.Add("CENTERBIG:BONJ MUTFAK")
+        $tableHeadline = if ($Payload.tableZone) { "$($Payload.tableName)  |  $($Payload.tableZone)" } else { "$($Payload.tableName)" }
+        $lines.Add("CENTERBOLD:$tableHeadline")
+        if ($Payload.ticketNumber) {
+            $lines.Add("CENTERBOLD:MUTFAK FISI #$($Payload.ticketNumber)")
         }
-        $lines += $sep
+        $lines.Add($eqSep)
+        $lines.Add("${padL}Masa    : $($Payload.tableName) ($($Payload.tableZone))")
+        $lines.Add("${padL}Garson  : $actorLabel")
+        $lines.Add("${padL}Saat    : $orderTimeStr")
+        if ([int]$Payload.guestCount -gt 0) {
+            $lines.Add("${padL}Kisi    : $($Payload.guestCount)")
+        }
+        if ($Payload.customerName -and ([string]$Payload.customerName -ne $actorLabel)) {
+            $lines.Add("${padL}Musteri : $($Payload.customerName)")
+        }
+        $lines.Add($eqSep)
+        $lines.Add("CENTERBOLD:SIPARIS KALEMLERI")
+        $lines.Add($dashSep)
+
         foreach ($item in $Payload.items) {
-            $lines += ("BOLD:{0}x {1}" -f $item.quantity, $item.productName)
+            $itemText = "{0}x {1}" -f $item.quantity, $item.productName
+            foreach ($wrapped in (Wrap-ReceiptText -Text $itemText -MaxCols $cols)) {
+                $lines.Add("BIG:${padL}$wrapped")
+            }
             if ($item.note) {
-                $lines += ("   >> NOT: {0}" -f $item.note)
+                $noteLines = Wrap-ReceiptText -Text ("NOT: " + [string]$item.note) -MaxCols ($cols - 4)
+                foreach ($nl in $noteLines) {
+                    $lines.Add("BOLD:${padL}  >> $nl")
+                }
             }
         }
+
         if ($Payload.note) {
-            $lines += $sep
-            $lines += "BOLD:NOT: $($Payload.note)"
+            $lines.Add($dashSep)
+            $lines.Add("BOLD:${padL}GENEL SIPARIS NOTU:")
+            foreach ($gnl in (Wrap-ReceiptText -Text ([string]$Payload.note) -MaxCols ($cols - 2))) {
+                $lines.Add("BOLD:${padL}  $gnl")
+            }
         }
-        $lines += $sep
-        $lines += "Afiyet olsun / Bonj Mutfak"
+
+        $lines.Add($eqSep)
+        $lines.Add("CENTER:Giris: $orderTimeStr")
+        $lines.Add("CENTER:Bonj Mutfak - Hazirlama Fisi")
         return @{
-            Title = "bonj cake story"
-            Lines = $lines
+            Title = ""
+            SkipLogo = $true
+            Lines = $lines.ToArray()
         }
     } else {
-        $lines += "MASA ADISYON FISI"
-        $lines += "BOLD:$($Payload.tableZone) - $($Payload.tableName)"
-        $lines += "Tarih : $nowStr"
-        $lines += "Kisi  : $($Payload.guestCount)"
+        $lines.Add("CENTERBOLD:MASA ADISYON FISI")
+        $lines.Add("CENTERBOLD:$($Payload.tableZone) - $($Payload.tableName)")
+        $lines.Add($eqSep)
+        $lines.Add("${padL}Tarih   : $orderTimeStr")
+        if ([int]$Payload.guestCount -gt 0) {
+            $lines.Add("${padL}Kisi    : $($Payload.guestCount)")
+        }
+        if ($Payload.actorName) {
+            $lines.Add("${padL}Personel: $($Payload.actorName)")
+        }
         if ($Payload.customerName) {
-            $lines += "Musteri: $($Payload.customerName)"
+            $lines.Add("${padL}Musteri : $($Payload.customerName)")
         }
         if ($Payload.paymentMethod) {
-            $lines += "Odeme : $($Payload.paymentMethod)"
+            $lines.Add("${padL}Odeme   : $($Payload.paymentMethod)")
         }
-        $lines += $sep
+        $lines.Add($dashSep)
         foreach ($item in $Payload.items) {
             $qtyName = "{0}x {1}" -f $item.quantity, $item.productName
             $amt = Format-Money -Kurus ([int]$item.lineTotalInKurus)
             $pad = [Math]::Max(1, $cols - $qtyName.Length - $amt.Length)
             if ($qtyName.Length + $amt.Length + 1 -le $cols) {
-                $lines += ($qtyName + (" " * $pad) + $amt)
+                $lines.Add($padL + $qtyName + (" " * $pad) + $amt)
             } else {
-                $lines += $qtyName
-                $lines += ((" " * [Math]::Max(0, $cols - $amt.Length)) + $amt)
+                foreach ($wn in (Wrap-ReceiptText -Text $qtyName -MaxCols $cols)) {
+                    $lines.Add($padL + $wn)
+                }
+                $lines.Add($padL + (" " * [Math]::Max(0, $cols - $amt.Length)) + $amt)
+            }
+            if ($item.note) {
+                foreach ($nl in (Wrap-ReceiptText -Text ("Not: " + [string]$item.note) -MaxCols ($cols - 3))) {
+                    $lines.Add("${padL}   $nl")
+                }
             }
         }
-        $lines += $sep
+        $lines.Add($dashSep)
         $subStr = Format-Money -Kurus ([int]$Payload.subtotalInKurus)
-        $lines += ("Ara Toplam" + (" " * [Math]::Max(1, $cols - 10 - $subStr.Length)) + $subStr)
+        $lines.Add($padL + "Ara Toplam" + (" " * [Math]::Max(1, $cols - 10 - $subStr.Length)) + $subStr)
         if ([int]$Payload.discountInKurus -gt 0) {
             $discStr = "-" + (Format-Money -Kurus ([int]$Payload.discountInKurus))
-            $lines += ("Indirim" + (" " * [Math]::Max(1, $cols - 7 - $discStr.Length)) + $discStr)
+            $lines.Add($padL + "Indirim" + (" " * [Math]::Max(1, $cols - 7 - $discStr.Length)) + $discStr)
         }
         $totStr = Format-Money -Kurus ([int]$Payload.totalInKurus)
-        $lines += ("BOLD:TOPLAM" + (" " * [Math]::Max(1, $cols - 6 - $totStr.Length)) + $totStr)
+        $lines.Add("BOLD:" + $padL + "TOPLAM" + (" " * [Math]::Max(1, $cols - 6 - $totStr.Length)) + $totStr)
         if ($Payload.note) {
-            $lines += $sep
-            $lines += "Not: $($Payload.note)"
+            $lines.Add($dashSep)
+            foreach ($cnl in (Wrap-ReceiptText -Text ("Not: " + [string]$Payload.note) -MaxCols $cols)) {
+                $lines.Add("BOLD:${padL}$cnl")
+            }
         }
-        $lines += $sep
-        $lines += "Tesekkur ederiz - bonj"
+        $lines.Add($eqSep)
+        $lines.Add("CENTER:Tesekkur ederiz - bonj")
         return @{
             Title = "bonj cake story"
-            Lines = $lines
+            SkipLogo = $false
+            Lines = $lines.ToArray()
         }
     }
 }
@@ -1204,7 +1333,7 @@ while ($listener.IsListening) {
             }
             $pw = if ($bodyObj.paperWidthMm) { [int]$bodyObj.paperWidthMm } elseif ($cfg.paperWidthMm) { [int]$cfg.paperWidthMm } else { 80 }
             $built = Build-ReceiptLines -Payload $bodyObj -PaperWidthMm $pw
-            Invoke-ThermalPrint -PrinterName $printerName -PaperWidthMm $pw -TitleLine $built.Title -Lines $built.Lines
+            Invoke-ThermalPrint -PrinterName $printerName -PaperWidthMm $pw -TitleLine $built.Title -Lines $built.Lines -SkipLogo:([bool]$built.SkipLogo)
             Send-JsonResponse -Ctx $ctx -StatusCode 200 -BodyObject @{ ok = $true; printerName = $printerName }
             continue
         }
