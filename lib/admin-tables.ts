@@ -46,6 +46,7 @@ export type AdminTableKitchenTicket = {
   actorName: string;
   note: string | null;
   items: AdminKitchenTicketItem[];
+  printedAt?: string | null;
   createdAt: string;
 };
 
@@ -242,6 +243,66 @@ export async function ensureKitchenSchemaReady() {
       create index if not exists table_kitchen_tickets_table_idx
       on table_kitchen_tickets (table_id, created_at)
     `);
+    const printedColCheck = await db.execute(sql`
+      select 1
+      from information_schema.columns
+      where table_schema = 'public'
+        and table_name = 'table_kitchen_tickets'
+        and column_name = 'printed_at'
+      limit 1
+    `);
+    const hadPrintedCol = Array.isArray(printedColCheck)
+      ? printedColCheck.length > 0
+      : Array.isArray((printedColCheck as { rows?: unknown[] }).rows) &&
+        ((printedColCheck as { rows: unknown[] }).rows.length > 0);
+    await db.execute(sql`
+      alter table table_kitchen_tickets
+      add column if not exists print_claimed_at timestamptz
+    `);
+    await db.execute(sql`
+      alter table table_kitchen_tickets
+      add column if not exists printed_at timestamptz
+    `);
+    if (!hadPrintedCol) {
+      await db.execute(sql`
+        update table_kitchen_tickets
+        set printed_at = created_at
+        where printed_at is null
+      `);
+    }
+    await db.execute(sql`
+      create index if not exists table_kitchen_tickets_unprinted_idx
+      on table_kitchen_tickets (id)
+      where printed_at is null
+    `);
+
+    const printedOrdersCheck = await db.execute(sql`
+      select 1
+      from information_schema.tables
+      where table_schema = 'public'
+        and table_name = 'pos_printed_orders'
+      limit 1
+    `);
+    const hadPrintedOrdersTable = Array.isArray(printedOrdersCheck)
+      ? printedOrdersCheck.length > 0
+      : Array.isArray((printedOrdersCheck as { rows?: unknown[] }).rows) &&
+        ((printedOrdersCheck as { rows: unknown[] }).rows.length > 0);
+    await db.execute(sql`
+      create table if not exists pos_printed_orders (
+        order_id integer primary key references orders(id) on delete cascade,
+        claimed_at timestamptz,
+        printed_at timestamptz
+      )
+    `);
+    if (!hadPrintedOrdersTable) {
+      await db.execute(sql`
+        insert into pos_printed_orders (order_id, claimed_at, printed_at)
+        select id, created_at, created_at
+        from orders
+        where created_at < now() - interval '60 seconds'
+        on conflict (order_id) do nothing
+      `);
+    }
     await db.execute(sql`
       create table if not exists table_session_payments (
         id serial primary key,

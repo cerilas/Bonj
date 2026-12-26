@@ -25,10 +25,12 @@ export async function POST(
     note?: string;
     customOrderText?: string;
     actorName?: string;
+    claimForImmediatePrint?: boolean;
   };
 
   const ticketNote = String(body.note ?? "").trim().slice(0, 300) || null;
   const customOrderText = String(body.customOrderText ?? "").trim().slice(0, 200) || null;
+  const claimForImmediatePrint = Boolean(body.claimForImmediatePrint);
   const effectiveActorName =
     operator.actorType === "admin" && typeof body.actorName === "string" && body.actorName.trim()
       ? body.actorName.trim().slice(0, 80)
@@ -152,6 +154,8 @@ export async function POST(
         actorName: effectiveActorName,
         note: ticketNote,
         itemsJson: JSON.stringify(deltaItems),
+        printClaimedAt: claimForImmediatePrint ? new Date() : null,
+        printedAt: null,
       })
       .returning();
 

@@ -450,12 +450,34 @@ export function AdminTablesPanel({
     }
   }
 
+  async function ackKitchenTicketPrint(ticketId: number, ok: boolean) {
+    try {
+      await fetch("/api/pos/print-queue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          ok
+            ? { action: "ack", printedTicketIds: [ticketId] }
+            : { action: "ack", releaseTicketIds: [ticketId] },
+        ),
+      });
+    } catch {
+      // Claim expires automatically on server if ack fails
+    }
+  }
+
   async function printKitchenTicketDirect(
     table: { name: string; zone: string },
     ticket: AdminTableKitchenTicket,
     sessionMeta?: { openedAt: string; guestCount: number; customerName: string | null; note: string | null } | null,
+    options?: { ackQueue?: boolean },
   ) {
-    if (staffMode || !bridgeConnected || !hwSettings?.kitchenPrinterName) return false;
+    if (staffMode || !bridgeConnected || !hwSettings?.kitchenPrinterName) {
+      if (options?.ackQueue && ticket.id) {
+        void ackKitchenTicketPrint(ticket.id, false);
+      }
+      return false;
+    }
     const res = await sendLocalBridgeReceiptPrint({
       target: "kitchen",
       printerName: hwSettings.kitchenPrinterName,
@@ -481,6 +503,9 @@ export function AdminTablesPanel({
         note: it.note ?? null,
       })),
     });
+    if (options?.ackQueue && ticket.id) {
+      void ackKitchenTicketPrint(ticket.id, res.ok);
+    }
     if (res.ok) {
       flashNotice(`Mutfak Fişi #${ticket.ticketNumber} (${hwSettings.kitchenPrinterName}) yazdırıldı.`);
       return true;
@@ -498,6 +523,8 @@ export function AdminTablesPanel({
       forcePrintNotice?: boolean;
     },
   ) {
+    const canDirectPrintKitchen =
+      !staffMode && bridgeConnected && Boolean(hwSettings?.kitchenPrinterName);
     const res = await fetch(`/api/admin/tables/${tableId}/kitchen-send`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -505,6 +532,7 @@ export function AdminTablesPanel({
         itemIds: options?.itemIds,
         customOrderText: options?.customOrderText,
         note: options?.note,
+        claimForImmediatePrint: canDirectPrintKitchen,
       }),
     });
     const data = (await res.json()) as {
@@ -523,10 +551,10 @@ export function AdminTablesPanel({
       }
       return null;
     }
-    if (!staffMode && bridgeConnected && hwSettings?.kitchenPrinterName && data.table) {
-      await printKitchenTicketDirect(data.table, data.ticket, data.session);
-    } else if (options?.forcePrintNotice) {
-      flashNotice(`Mutfak Fişi #${data.ticket.ticketNumber} mutfak listesine işlendi.`);
+    if (canDirectPrintKitchen && data.table) {
+      await printKitchenTicketDirect(data.table, data.ticket, data.session, { ackQueue: true });
+    } else {
+      flashNotice(`Mutfak Fişi #${data.ticket.ticketNumber} mutfak yazıcısına iletildi.`);
     }
     return data.ticket;
   }
@@ -635,6 +663,8 @@ export function AdminTablesPanel({
     if (!selectedTable || !item.id || busy) return;
     const qty = Math.max(1, Math.min(99, Math.round(Number(addQty) || 1)));
     const noteToAttach = itemNoteDraft.trim();
+    const canDirectPrintKitchen =
+      !staffMode && bridgeConnected && Boolean(hwSettings?.kitchenPrinterName);
     setBusy(true);
     setAddingLabel(`${item.name} (${qty}×) masaya ekleniyor…`);
     setError("");
@@ -646,26 +676,31 @@ export function AdminTablesPanel({
           menuItemId: item.id,
           quantity: qty,
           note: noteToAttach || undefined,
+          claimForImmediatePrint: canDirectPrintKitchen,
         }),
       });
       const data = (await res.json()) as {
         error?: string;
         item?: { id: number };
         prepStation?: MenuPrepStation;
+        ticket?: AdminTableKitchenTicket | null;
+        table?: { id: number; name: string; zone: string };
+        session?: {
+          openedAt: string;
+          guestCount: number;
+          customerName: string | null;
+          note: string | null;
+        } | null;
       };
       if (!res.ok) throw new Error(data.error || "Ürün eklenemedi.");
       setAddQty("1");
       setItemNoteDraft("");
-      const resolvedStation = data.prepStation ?? item.prepStation ?? "kitchen";
-      if (
-        !staffMode &&
-        resolvedStation === "kitchen" &&
-        hwSettings?.autoPrintKitchenOnOrder &&
-        bridgeConnected &&
-        hwSettings.kitchenPrinterName &&
-        data.item?.id
-      ) {
-        await sendDeltaToKitchen(selectedTable.id, { itemIds: [data.item.id] });
+      if (data.ticket) {
+        if (canDirectPrintKitchen && data.table) {
+          await printKitchenTicketDirect(data.table, data.ticket, data.session, { ackQueue: true });
+        } else {
+          flashNotice(`Mutfak Fişi #${data.ticket.ticketNumber} mutfak yazıcısına iletildi.`);
+        }
       }
       await loadSnapshot();
     } catch (err) {
@@ -683,6 +718,8 @@ export function AdminTablesPanel({
     if (!customItemName.trim()) return;
     const qty = Math.max(1, Math.min(99, Math.round(Number(addQty) || 1)));
     const noteToAttach = itemNoteDraft.trim();
+    const canDirectPrintKitchen =
+      !staffMode && bridgeConnected && Boolean(hwSettings?.kitchenPrinterName);
     setBusy(true);
     setAddingLabel(`${customItemName.trim()} (${qty}×) ekleniyor…`);
     setError("");
@@ -695,22 +732,32 @@ export function AdminTablesPanel({
           unitPriceInKurus: priceKurus,
           quantity: qty,
           note: noteToAttach || undefined,
+          claimForImmediatePrint: canDirectPrintKitchen,
         }),
       });
-      const data = (await res.json()) as { error?: string; item?: { id: number } };
+      const data = (await res.json()) as {
+        error?: string;
+        item?: { id: number };
+        ticket?: AdminTableKitchenTicket | null;
+        table?: { id: number; name: string; zone: string };
+        session?: {
+          openedAt: string;
+          guestCount: number;
+          customerName: string | null;
+          note: string | null;
+        } | null;
+      };
       if (!res.ok) throw new Error(data.error || "Kalem eklenemedi.");
       setCustomItemName("");
       setCustomItemPrice("");
       setAddQty("1");
       setItemNoteDraft("");
-      if (
-        !staffMode &&
-        hwSettings?.autoPrintKitchenOnOrder &&
-        bridgeConnected &&
-        hwSettings.kitchenPrinterName &&
-        data.item?.id
-      ) {
-        await sendDeltaToKitchen(selectedTable.id, { itemIds: [data.item.id] });
+      if (data.ticket) {
+        if (canDirectPrintKitchen && data.table) {
+          await printKitchenTicketDirect(data.table, data.ticket, data.session, { ackQueue: true });
+        } else {
+          flashNotice(`Mutfak Fişi #${data.ticket.ticketNumber} mutfak yazıcısına iletildi.`);
+        }
       }
       await loadSnapshot();
     } catch (err) {

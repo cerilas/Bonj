@@ -1,4 +1,7 @@
 $ErrorActionPreference = "Stop"
+try {
+    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
+} catch {}
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $configPath = Join-Path $scriptDir "config.json"
@@ -528,6 +531,7 @@ function Invoke-EscPosTcpPrint {
 
 $script:bridgeStartTime = Get-Date
 $script:lastWatchdogRun = Get-Date
+$script:lastCloudQueuePoll = [DateTime]::MinValue
 $script:lastCustomerLaunchAt = [DateTime]::MinValue
 $script:lastCashierLaunchAt = [DateTime]::MinValue
 
@@ -1109,6 +1113,112 @@ function Build-ReceiptLines {
     }
 }
 
+function Invoke-CloudQueueJsonPost {
+    param(
+        [string]$Url,
+        [string]$Token,
+        $BodyObject,
+        [int]$TimeoutMs = 4500
+    )
+    $reqWeb = [System.Net.HttpWebRequest]::Create($Url)
+    $reqWeb.Method = "POST"
+    $reqWeb.ContentType = "application/json; charset=utf-8"
+    $reqWeb.Accept = "application/json"
+    $reqWeb.Timeout = $TimeoutMs
+    $reqWeb.ReadWriteTimeout = $TimeoutMs
+    $reqWeb.Headers.Add("X-Bonj-Bridge-Token", $Token)
+
+    $jsonStr = $BodyObject | ConvertTo-Json -Depth 6 -Compress
+    $reqBytes = [System.Text.Encoding]::UTF8.GetBytes($jsonStr)
+    $reqWeb.ContentLength = $reqBytes.Length
+
+    $reqStream = $reqWeb.GetRequestStream()
+    try {
+        $reqStream.Write($reqBytes, 0, $reqBytes.Length)
+    } finally {
+        $reqStream.Close()
+    }
+
+    $respWeb = $reqWeb.GetResponse()
+    try {
+        $respStream = $respWeb.GetResponseStream()
+        $sr = New-Object System.IO.StreamReader($respStream, [System.Text.Encoding]::UTF8)
+        try {
+            $respText = $sr.ReadToEnd()
+        } finally {
+            $sr.Close()
+        }
+        if (-not $respText) { return $null }
+        return ($respText | ConvertFrom-Json)
+    } finally {
+        $respWeb.Close()
+    }
+}
+
+function Invoke-CloudPrintQueuePoll {
+    try {
+        $cfg = Get-ConfigObject
+        $token = if ($cfg.PSObject.Properties["bridgeToken"] -and $cfg.bridgeToken) {
+            ([string]$cfg.bridgeToken).Trim()
+        } else {
+            ""
+        }
+        if (-not $token) { return }
+
+        $base = if ($cfg.PSObject.Properties["baseUrl"] -and $cfg.baseUrl) {
+            ([string]$cfg.baseUrl).TrimEnd("/")
+        } else {
+            "https://bonjcakestory.com"
+        }
+        if (-not $base) { return }
+
+        $claimResp = Invoke-CloudQueueJsonPost -Url "$base/api/pos/print-queue" -Token $token -BodyObject @{ action = "claim" } -TimeoutMs 4500
+        if (-not $claimResp -or -not $claimResp.ok -or -not $claimResp.jobs) { return }
+
+        $jobsList = @($claimResp.jobs)
+        if ($jobsList.Count -eq 0) { return }
+
+        $printedTickets = @()
+        $printedOrders = @()
+        $releaseTickets = @()
+        $releaseOrders = @()
+        $defaultKitchen = if ($cfg.kitchenPrinterName) { ([string]$cfg.kitchenPrinterName).Trim() } else { "" }
+
+        foreach ($job in $jobsList) {
+            $jobId = [int]$job.id
+            $jobKind = [string]$job.kind
+            $pl = $job.payload
+            $pName = if ($pl -and $pl.printerName) { ([string]$pl.printerName).Trim() } else { $defaultKitchen }
+            $pw = if ($pl -and $pl.paperWidthMm) { [int]$pl.paperWidthMm } elseif ($cfg.paperWidthMm) { [int]$cfg.paperWidthMm } else { 80 }
+
+            if (-not $pName) {
+                if ($jobKind -eq "ticket") { $releaseTickets += $jobId } else { $releaseOrders += $jobId }
+                continue
+            }
+
+            try {
+                $built = Build-ReceiptLines -Payload $pl -PaperWidthMm $pw
+                Invoke-ThermalPrint -PrinterName $pName -PaperWidthMm $pw -TitleLine $built.Title -Lines $built.Lines -SkipLogo:([bool]$built.SkipLogo)
+                if ($jobKind -eq "ticket") { $printedTickets += $jobId } else { $printedOrders += $jobId }
+                Write-BridgeLog "Bulut mutfak fisi yazdirildi: $($job.label) -> $pName"
+            } catch {
+                if ($jobKind -eq "ticket") { $releaseTickets += $jobId } else { $releaseOrders += $jobId }
+                Write-BridgeLog "Bulut mutfak fisi hatasi ($($job.label)): $($_.Exception.Message)"
+            }
+        }
+
+        [void](Invoke-CloudQueueJsonPost -Url "$base/api/pos/print-queue" -Token $token -BodyObject @{
+            action = "ack"
+            printedTicketIds = $printedTickets
+            printedOrderIds = $printedOrders
+            releaseTicketIds = $releaseTickets
+            releaseOrderIds = $releaseOrders
+        } -TimeoutMs 4500)
+    } catch {
+        # Silent retry on next poll interval
+    }
+}
+
 $cfgInit = Get-ConfigObject
 $port = if ($cfgInit.bridgePort) { [int]$cfgInit.bridgePort } else { 4895 }
 $listener = New-Object System.Net.HttpListener
@@ -1155,7 +1265,12 @@ while ($listener.IsListening) {
         if ($null -eq $asyncCtx) {
             $asyncCtx = $listener.BeginGetContext($null, $null)
         }
-        $signaled = $asyncCtx.AsyncWaitHandle.WaitOne(3500)
+        $signaled = $asyncCtx.AsyncWaitHandle.WaitOne(2500)
+        $nowLoop = Get-Date
+        if (($nowLoop - $script:lastCloudQueuePoll).TotalSeconds -ge 2.4) {
+            $script:lastCloudQueuePoll = $nowLoop
+            Invoke-CloudPrintQueuePoll
+        }
         if (-not $signaled) {
             $now = Get-Date
             $pauseFile = Join-Path $scriptDir "watchdog.paused"
@@ -1231,6 +1346,18 @@ while ($listener.IsListening) {
             if ($null -ne $bodyObj.kitchenPrinterName) { $cfg.kitchenPrinterName = [string]$bodyObj.kitchenPrinterName }
             if ($null -ne $bodyObj.paperWidthMm) {
                 $cfg.paperWidthMm = if ([int]$bodyObj.paperWidthMm -eq 58) { 58 } else { 80 }
+            }
+            if ($bodyObj.PSObject.Properties["bridgeToken"] -and $bodyObj.bridgeToken) {
+                $tokVal = ([string]$bodyObj.bridgeToken).Trim()
+                if ($tokVal) {
+                    $cfg | Add-Member -NotePropertyName "bridgeToken" -NotePropertyValue $tokVal -Force
+                }
+            }
+            if ($bodyObj.PSObject.Properties["baseUrl"] -and $bodyObj.baseUrl) {
+                $urlVal = ([string]$bodyObj.baseUrl).Trim().TrimEnd("/")
+                if ($urlVal) {
+                    $cfg | Add-Member -NotePropertyName "baseUrl" -NotePropertyValue $urlVal -Force
+                }
             }
             $cfg.swapScreens = $false
             Save-ConfigObject -Config $cfg

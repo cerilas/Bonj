@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { posHardwareSettings } from "@/db/schema";
@@ -32,6 +33,7 @@ export type PosHardwareSettingsDTO = {
   paperWidthMm: 58 | 80;
   autoPrintCashierOnClose: boolean;
   autoPrintKitchenOnOrder: boolean;
+  bridgeToken?: string;
   lastAgentSyncAt: string | null;
   lastKnownMonitors: SavedMonitorSnapshot[];
   lastKnownPrinters: SavedPrinterSnapshot[];
@@ -60,6 +62,10 @@ async function ensurePosHardwareTable() {
       created_at timestamptz not null default now(),
       updated_at timestamptz not null default now()
     )
+  `);
+  await db.execute(sql`
+    alter table pos_hardware_settings
+    add column if not exists bridge_token varchar(96)
   `);
   await db.execute(sql`
     create unique index if not exists pos_hardware_settings_terminal_uidx
@@ -103,6 +109,15 @@ export async function getPosHardwareSettings(terminalKey = "main"): Promise<PosH
     }
   }
 
+  let bridgeToken = row.bridgeToken ?? "";
+  if (!bridgeToken) {
+    bridgeToken = randomBytes(24).toString("hex");
+    await db
+      .update(posHardwareSettings)
+      .set({ bridgeToken })
+      .where(eq(posHardwareSettings.id, row.id));
+  }
+
   return {
     terminalKey: row.terminalKey,
     cashierScreenIndex: row.cashierScreenIndex,
@@ -112,6 +127,7 @@ export async function getPosHardwareSettings(terminalKey = "main"): Promise<PosH
     paperWidthMm: row.paperWidthMm === 58 ? 58 : 80,
     autoPrintCashierOnClose: row.autoPrintCashierOnClose,
     autoPrintKitchenOnOrder: row.autoPrintKitchenOnOrder,
+    bridgeToken,
     lastAgentSyncAt: row.lastAgentSyncAt ? row.lastAgentSyncAt.toISOString() : null,
     lastKnownMonitors: parseJsonArray<SavedMonitorSnapshot>(row.lastKnownMonitorsJson),
     lastKnownPrinters: parseJsonArray<SavedPrinterSnapshot>(row.lastKnownPrintersJson),

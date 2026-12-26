@@ -638,6 +638,8 @@ export const tableKitchenTickets = pgTable(
     actorName: varchar("actor_name", { length: 120 }).notNull().default("Kasa"),
     note: text("note"),
     itemsJson: text("items_json").notNull(),
+    printClaimedAt: timestamp("print_claimed_at", { withTimezone: true }),
+    printedAt: timestamp("printed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -690,6 +692,7 @@ export const posHardwareSettings = pgTable(
     paperWidthMm: integer("paper_width_mm").notNull().default(80),
     autoPrintCashierOnClose: boolean("auto_print_cashier_on_close").notNull().default(true),
     autoPrintKitchenOnOrder: boolean("auto_print_kitchen_on_order").notNull().default(true),
+    bridgeToken: varchar("bridge_token", { length: 96 }),
     lastAgentSyncAt: timestamp("last_agent_sync_at", { withTimezone: true }),
     lastKnownMonitorsJson: text("last_known_monitors_json"),
     lastKnownPrintersJson: text("last_known_printers_json"),

@@ -1,8 +1,15 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { cafeTables, menuItems, tableSessionItems, tableSessions } from "@/db/schema";
-import { ensureKitchenSchemaReady } from "@/lib/admin-tables";
+import {
+  cafeTables,
+  menuItems,
+  tableKitchenTickets,
+  tableSessionItems,
+  tableSessions,
+} from "@/db/schema";
+import { ensureKitchenSchemaReady, type AdminKitchenTicketItem } from "@/lib/admin-tables";
+import { getPosHardwareSettings } from "@/lib/pos-hardware";
 import { getTableOperator, logTableActivity, staffRoleLabel } from "@/lib/staff-auth";
 
 export async function POST(
@@ -26,16 +33,19 @@ export async function POST(
     unitPriceInKurus?: number;
     quantity?: number;
     note?: string;
+    claimForImmediatePrint?: boolean;
   };
 
   const quantity = Math.max(1, Math.min(99, Number(body.quantity ?? 1) || 1));
   const note = String(body.note ?? "").trim().slice(0, 180) || null;
+  const claimForImmediatePrint = Boolean(body.claimForImmediatePrint);
 
   await ensureKitchenSchemaReady();
+  const hwSettings = await getPosHardwareSettings();
   const db = getDb();
 
   const [table] = await db
-    .select({ id: cafeTables.id })
+    .select({ id: cafeTables.id, name: cafeTables.name, zone: cafeTables.zone })
     .from(cafeTables)
     .where(and(eq(cafeTables.id, tableId), eq(cafeTables.isActive, true)))
     .limit(1);
@@ -92,6 +102,55 @@ export async function POST(
     session = createdSession;
   }
 
+  const shouldAutoCreateKitchenTicket =
+    hwSettings.autoPrintKitchenOnOrder && resolvedPrepStation !== "counter";
+
+  async function createAutoKitchenTicket(deltaQty: number, itemNote: string | null) {
+    const existingTickets = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(tableKitchenTickets)
+      .where(eq(tableKitchenTickets.sessionId, session.id));
+    const nextTicketNumber = (existingTickets[0]?.count ?? 0) + 1;
+    const ticketItems: AdminKitchenTicketItem[] = [
+      {
+        productName: resolvedName,
+        quantity: deltaQty,
+        note: itemNote,
+      },
+    ];
+    const [createdTicket] = await db
+      .insert(tableKitchenTickets)
+      .values({
+        tableId,
+        sessionId: session.id,
+        ticketNumber: nextTicketNumber,
+        actorName: operator!.actorName,
+        note: null,
+        itemsJson: JSON.stringify(ticketItems),
+        printClaimedAt: claimForImmediatePrint ? new Date() : null,
+        printedAt: null,
+      })
+      .returning();
+
+    return {
+      id: createdTicket.id,
+      tableId: createdTicket.tableId,
+      sessionId: createdTicket.sessionId,
+      ticketNumber: createdTicket.ticketNumber,
+      actorName: createdTicket.actorName,
+      note: createdTicket.note ?? null,
+      items: ticketItems,
+      createdAt: createdTicket.createdAt.toISOString(),
+    };
+  }
+
+  const sessionMeta = {
+    openedAt: session.openedAt.toISOString(),
+    guestCount: session.guestCount,
+    customerName: session.customerName ?? null,
+    note: session.note ?? null,
+  };
+
   // Merge quantity if identical menuItemId & no note & pos source & not already fully paid
   if (resolvedMenuItemId && !note) {
     const [existingItem] = await db
@@ -109,14 +168,22 @@ export async function POST(
       .limit(1);
 
     if (existingItem) {
+      const nextQty = existingItem.quantity + quantity;
+      const prevSent = Math.max(0, existingItem.kitchenSentQuantity ?? 0);
+      const deltaToKitchen = Math.max(1, nextQty - prevSent);
       const [updated] = await db
         .update(tableSessionItems)
         .set({
-          quantity: existingItem.quantity + quantity,
+          quantity: nextQty,
+          ...(shouldAutoCreateKitchenTicket ? { kitchenSentQuantity: nextQty } : {}),
           updatedAt: new Date(),
         })
         .where(eq(tableSessionItems.id, existingItem.id))
         .returning();
+
+      const ticket = shouldAutoCreateKitchenTicket
+        ? await createAutoKitchenTicket(deltaToKitchen, null)
+        : null;
 
       await logTableActivity({
         tableId,
@@ -131,6 +198,9 @@ export async function POST(
         item: updated,
         prepStation: resolvedPrepStation,
         sessionId: session.id,
+        ticket,
+        table,
+        session: sessionMeta,
       });
     }
   }
@@ -143,10 +213,15 @@ export async function POST(
       productName: resolvedName,
       unitPriceInKurus: resolvedPrice,
       quantity,
+      kitchenSentQuantity: shouldAutoCreateKitchenTicket ? quantity : 0,
       note,
       source: "pos",
     })
     .returning();
+
+  const ticket = shouldAutoCreateKitchenTicket
+    ? await createAutoKitchenTicket(quantity, note)
+    : null;
 
   const noteTag = note ? ` [Not: ${note}]` : "";
   await logTableActivity({
@@ -158,7 +233,15 @@ export async function POST(
   });
 
   return NextResponse.json(
-    { ok: true, item: inserted, prepStation: resolvedPrepStation, sessionId: session.id },
+    {
+      ok: true,
+      item: inserted,
+      prepStation: resolvedPrepStation,
+      sessionId: session.id,
+      ticket,
+      table,
+      session: sessionMeta,
+    },
     { status: 201 },
   );
 }

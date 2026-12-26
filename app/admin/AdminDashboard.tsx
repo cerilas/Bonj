@@ -12,7 +12,12 @@ import type { AdminNotificationSettings } from "@/lib/admin-notification-setting
 import type { AdminUser } from "@/lib/admin-users";
 import type { PosHardwareSettingsDTO } from "@/lib/pos-hardware";
 import { formatDistanceTr, type StoreOrderSettings } from "@/lib/delivery-zone";
-import { sendLocalBridgeReceiptPrint } from "@/lib/pos-hardware-client";
+import {
+  checkLocalPosBridge,
+  saveLocalBridgeConfig,
+  sendLocalBridgeReceiptPrint,
+} from "@/lib/pos-hardware-client";
+import type { KitchenPrintQueueJob } from "../api/pos/print-queue/route";
 import { AdminNotificationSettingsPanel } from "./AdminNotificationSettingsPanel";
 import { AdminHardwarePanel } from "./AdminHardwarePanel";
 import { AdminUsersPanel } from "./AdminUsersPanel";
@@ -678,7 +683,6 @@ export function AdminDashboard({
   const lastLivePollRef = useRef<string>(new Date().toISOString());
   const seenEventKeysRef = useRef<Set<string>>(new Set());
   const pendingSoundVariantRef = useRef<"order" | "table" | null>(null);
-  const kitchenPrintQueueRef = useRef<Promise<void>>(Promise.resolve());
   const soundEnabledRef = useRef(soundEnabled);
   const activeViewRef = useRef(activeView);
   const hwSettingsRef = useRef(hwSettings);
@@ -941,170 +945,123 @@ export function AdminDashboard({
     };
   }, []);
 
+  // Dedicated print-queue worker: ONLY runs on the physical Windows POS PC where 127.0.0.1:4895 is reachable.
+  // Never claims or consumes tickets on smartphones, tablets, or remote computers viewing /admin.
   useEffect(() => {
     let active = true;
-    let inFlight = false;
-    const PRINTED_STORAGE_KEY = "bonj_printed_kitchen_keys_v1";
+    let bridgeAlive = false;
+    let lastBridgeCheckAt = 0;
+    let lastSyncedSignature = "";
+    let queueInFlight = false;
 
-    const readPrintedKeys = (): string[] => {
-      try {
-        const raw = window.localStorage.getItem(PRINTED_STORAGE_KEY);
-        const parsed = raw ? (JSON.parse(raw) as unknown) : [];
-        return Array.isArray(parsed) ? parsed.map(String) : [];
-      } catch {
-        return [];
+    const refreshBridgeAndSync = async (): Promise<boolean> => {
+      const now = Date.now();
+      if (now - lastBridgeCheckAt >= 12000) {
+        lastBridgeCheckAt = now;
+        const health = await checkLocalPosBridge();
+        bridgeAlive = health.connected;
       }
-    };
-
-    const markKeyPrinted = (key: string) => {
-      try {
-        const list = readPrintedKeys();
-        if (!list.includes(key)) {
-          list.push(key);
-          window.localStorage.setItem(PRINTED_STORAGE_KEY, JSON.stringify(list.slice(-300)));
+      if (bridgeAlive) {
+        const hw = hwSettingsRef.current;
+        const baseUrl = window.location.origin;
+        const sig = JSON.stringify([
+          hw.cashierScreenIndex,
+          hw.customerScreenIndex,
+          hw.cashierPrinterName,
+          hw.kitchenPrinterName,
+          hw.paperWidthMm,
+          hw.bridgeToken ?? "",
+          baseUrl,
+        ]);
+        if (sig !== lastSyncedSignature) {
+          const synced = await saveLocalBridgeConfig({
+            cashierScreenIndex: hw.cashierScreenIndex,
+            customerScreenIndex: hw.customerScreenIndex,
+            cashierPrinterName: hw.cashierPrinterName,
+            kitchenPrinterName: hw.kitchenPrinterName,
+            paperWidthMm: hw.paperWidthMm,
+            bridgeToken: hw.bridgeToken,
+            baseUrl,
+          });
+          if (synced) {
+            lastSyncedSignature = sig;
+          }
         }
-      } catch {}
+      }
+      return bridgeAlive;
     };
 
-    const printedSet = new Set<string>(readPrintedKeys());
+    const pollPrintQueue = async () => {
+      if (queueInFlight || !active) return;
+      queueInFlight = true;
+      try {
+        const canPrintHere = await refreshBridgeAndSync();
+        if (!canPrintHere || !active) return;
+        const hw = hwSettingsRef.current;
+        if (!hw.kitchenPrinterName) return;
 
-    const enqueueKitchenAutoPrint = (ev: AdminLiveEvent, key: string) => {
-      const hw = hwSettingsRef.current;
-      if (!hw.autoPrintKitchenOnOrder || !hw.kitchenPrinterName) return;
-      if (printedSet.has(key)) return;
-      if (ev.items.length === 0) return;
+        const res = await fetch("/api/pos/print-queue", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "claim" }),
+          cache: "no-store",
+        });
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as { ok?: boolean; jobs?: KitchenPrintQueueJob[] };
+        const jobs = data.jobs ?? [];
+        if (jobs.length === 0) return;
 
-      printedSet.add(key);
-      markKeyPrinted(key);
+        const printedTicketIds: number[] = [];
+        const printedOrderIds: number[] = [];
+        const releaseTicketIds: number[] = [];
+        const releaseOrderIds: number[] = [];
 
-      const isOrder = ev.kind === "order";
-      const tableZone = isOrder
-        ? ev.fulfillmentType === "delivery"
-          ? "EVE PAKET"
-          : ev.fulfillmentType === "table"
-            ? "MASAYA QR"
-            : "GEL AL"
-        : ev.tableZone;
-      const tableName = isOrder
-        ? ev.tableNumber
-          ? `Masa ${ev.tableNumber} (#${ev.orderNumber})`
-          : `#${ev.orderNumber}`
-        : ev.tableName;
-
-      kitchenPrintQueueRef.current = kitchenPrintQueueRef.current.then(async () => {
-        if (!active) return;
-
-        let itemsToPrint = isOrder
-          ? ev.items.filter((it) => it.prepStation !== "counter")
-          : ev.items;
-        let printTableName = tableName;
-        let printTicketNumber: number | null = !isOrder ? (ev.ticketNumber ?? null) : null;
-        let printNote = ev.note;
-        let printOpenedAt = ev.createdAt;
-        let printGuestCount = !isOrder && ev.guestCount ? ev.guestCount : 1;
-        let printCustomerName: string | null = isOrder ? ev.customerName : (ev.customerName ?? null);
-        let printActorName: string | null = isOrder
-          ? ev.fulfillmentType === "table"
-            ? "QR Masa"
-            : "Online Sipariş"
-          : ev.actorName;
-
-        if (!isOrder && ev.action === "add_item") {
-          try {
-            const ksRes = await fetch(`/api/admin/tables/${ev.tableId}/kitchen-send`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ actorName: ev.actorName }),
-            });
-            if (ksRes.ok) {
-              const ksData = (await ksRes.json()) as {
-                nothingPending?: boolean;
-                ticket?: {
-                  ticketNumber: number;
-                  actorName?: string;
-                  note: string | null;
-                  createdAt: string;
-                  items: Array<{
-                    productName: string;
-                    quantity: number;
-                    note?: string | null;
-                  }>;
-                } | null;
-                session?: {
-                  openedAt: string;
-                  guestCount: number;
-                  customerName: string | null;
-                  note: string | null;
-                } | null;
-              };
-              if (ksData.nothingPending || !ksData.ticket || ksData.ticket.items.length === 0) {
-                return;
-              }
-              printTableName = tableName;
-              printTicketNumber = ksData.ticket.ticketNumber;
-              printActorName = ev.actorName || ksData.ticket.actorName || "Garson";
-              printNote = ksData.ticket.note ?? ksData.session?.note ?? ev.note;
-              printOpenedAt = ksData.ticket.createdAt || ev.createdAt;
-              printGuestCount = ksData.session?.guestCount ?? 1;
-              printCustomerName = ksData.session?.customerName ?? null;
-              itemsToPrint = ksData.ticket.items.map((it) => ({
-                productName: it.productName,
-                quantity: it.quantity,
-                unitPriceInKurus: 0,
-                lineTotalInKurus: 0,
-                note: it.note ?? null,
-              }));
-            }
-          } catch {
-            // Fall back to printing the live-event delta item if ticket endpoint fails.
+        for (const job of jobs) {
+          if (!active) break;
+          let result = await sendLocalBridgeReceiptPrint(job.payload);
+          if (!result.ok) {
+            await new Promise((r) => window.setTimeout(r, 900));
+            result = await sendLocalBridgeReceiptPrint(job.payload);
+          }
+          if (result.ok) {
+            if (job.kind === "ticket") printedTicketIds.push(job.id);
+            else printedOrderIds.push(job.id);
+          } else {
+            if (job.kind === "ticket") releaseTicketIds.push(job.id);
+            else releaseOrderIds.push(job.id);
           }
         }
 
-        if (!active || itemsToPrint.length === 0) return;
-
-        const payload = {
-          target: "kitchen" as const,
-          printerName: hw.kitchenPrinterName,
-          paperWidthMm: hw.paperWidthMm,
-          tableZone,
-          tableName: printTableName,
-          openedAt: printOpenedAt,
-          closedAt: null,
-          guestCount: printGuestCount,
-          customerName: printCustomerName,
-          actorName: printActorName,
-          ticketNumber: printTicketNumber,
-          note: printNote,
-          paymentMethod: null,
-          subtotalInKurus: isOrder ? ev.totalInKurus : 0,
-          discountInKurus: 0,
-          totalInKurus: isOrder ? ev.totalInKurus : 0,
-          items: itemsToPrint,
-        };
-
-        let result = await sendLocalBridgeReceiptPrint(payload);
-        if (!result.ok) {
-          await new Promise((r) => window.setTimeout(r, 1200));
-          result = await sendLocalBridgeReceiptPrint(payload);
-        }
-        if (!result.ok && active) {
-          setLiveToasts((prev) =>
-            [
-              {
-                key: `print-err-${key}-${Date.now()}`,
-                badge: "YAZICI UYARISI",
-                tone: "delivery" as const,
-                title: `${printTableName} mutfak fişi basılamadı`,
-                subtitle: result.error || `Mutfak yazıcısı (${hw.kitchenPrinterName}) bağlantısını kontrol edin.`,
-                createdAt: new Date().toISOString(),
-                event: ev,
-              },
-              ...prev,
-            ].slice(0, 6),
-          );
-        }
-      });
+        await fetch("/api/pos/print-queue", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "ack",
+            printedTicketIds,
+            printedOrderIds,
+            releaseTicketIds,
+            releaseOrderIds,
+          }),
+          cache: "no-store",
+        });
+      } catch {
+        // Ignore transient network errors; unacked claims auto-expire in 25s
+      } finally {
+        queueInFlight = false;
+      }
     };
+
+    void pollPrintQueue();
+    const timer = window.setInterval(() => void pollPrintQueue(), 2500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let inFlight = false;
 
     const poll = async () => {
       if (inFlight || !active) return;
@@ -1142,7 +1099,6 @@ export function AdminDashboard({
               createdAt: ev.createdAt,
               event: ev,
             });
-            enqueueKitchenAutoPrint(ev, key);
           } else {
             fresh.push({
               key,
@@ -1153,9 +1109,6 @@ export function AdminDashboard({
               createdAt: ev.createdAt,
               event: ev,
             });
-            if (ev.action === "add_item" || ev.action === "kitchen_send") {
-              enqueueKitchenAutoPrint(ev, key);
-            }
           }
         }
 

@@ -204,6 +204,8 @@ export function AdminHardwarePanel({
         cashierPrinterName: cashierPrinterName.trim(),
         kitchenPrinterName: kitchenPrinterName.trim(),
         paperWidthMm,
+        bridgeToken: data.settings.bridgeToken,
+        baseUrl: window.location.origin,
       });
 
       if (applyScreensAfter) {

@@ -71,6 +71,17 @@ async function bridgeRequest<T>(
   }
 }
 
+export async function checkLocalPosBridge(): Promise<{ connected: boolean; hostname?: string }> {
+  try {
+    const res = await bridgeRequest<{ ok: boolean; hostname?: string }>("/health", {
+      timeoutMs: 1500,
+    });
+    return { connected: Boolean(res?.ok), hostname: res?.hostname };
+  } catch {
+    return { connected: false };
+  }
+}
+
 export async function fetchLocalBridgeHardware(): Promise<LocalBridgeHardwareState | null> {
   try {
     return await bridgeRequest<LocalBridgeHardwareState>("/hardware", { timeoutMs: 2200 });
@@ -85,6 +96,8 @@ export async function saveLocalBridgeConfig(config: {
   cashierPrinterName: string;
   kitchenPrinterName: string;
   paperWidthMm: 58 | 80;
+  bridgeToken?: string;
+  baseUrl?: string;
 }): Promise<boolean> {
   try {
     await bridgeRequest("/config", { method: "POST", body: config, timeoutMs: 3000 });

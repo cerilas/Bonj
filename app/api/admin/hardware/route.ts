@@ -13,7 +13,11 @@ export async function GET() {
     if (!(await getTableOperator())) {
       return NextResponse.json({ error: "Yetkisiz." }, { status: 401 });
     }
-    const settings = await getPosHardwareSettings();
+    const isAdmin = Boolean(await getCurrentAdmin());
+    const fullSettings = await getPosHardwareSettings();
+    const settings = isAdmin
+      ? fullSettings
+      : { ...fullSettings, bridgeToken: undefined };
     return NextResponse.json({ settings });
   } catch (error) {
     console.error("[admin/hardware] Donanım ayarları alınamadı.", error);
