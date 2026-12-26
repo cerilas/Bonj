@@ -37,6 +37,7 @@ export async function POST(
     customOrderText?: string;
     actorName?: string;
     prepStation?: "kitchen" | "counter";
+    flushPendingOnly?: boolean;
     claimForImmediatePrint?: boolean;
   };
 
@@ -44,6 +45,7 @@ export async function POST(
   const customOrderText = String(body.customOrderText ?? "").trim().slice(0, 200) || null;
   const explicitStation: "kitchen" | "counter" =
     body.prepStation === "counter" ? "counter" : "kitchen";
+  const flushPendingOnly = Boolean(body.flushPendingOnly);
   const claimForImmediatePrint = Boolean(body.claimForImmediatePrint);
   const effectiveActorName =
     operator.actorType === "admin" && typeof body.actorName === "string" && body.actorName.trim()
@@ -72,8 +74,11 @@ export async function POST(
       .limit(1);
 
     if (!session) {
-      if (!customOrderText && !ticketNote) {
+      if (!customOrderText && !ticketNote && !flushPendingOnly) {
         return { error: "Bu masada açık oturum bulunmuyor." as const, status: 400 as const };
+      }
+      if (flushPendingOnly) {
+        return { nothingPending: true as const, session: null };
       }
       const [createdSession] = await tx
         .insert(tableSessions)
@@ -85,6 +90,96 @@ export async function POST(
         })
         .returning();
       session = createdSession;
+    }
+
+    // Flush any waiting delayed counter/kitchen tickets on this session immediately
+    type FlushedRow = {
+      id: number;
+      table_id: number;
+      session_id: number;
+      ticket_number: number;
+      prep_station: string | null;
+      actor_name: string;
+      note: string | null;
+      items_json: string;
+      created_at: Date | string;
+    };
+    const now = new Date();
+    const pendingRes = await tx.execute(sql`
+      select id, table_id, session_id, ticket_number, prep_station, actor_name, note, items_json, created_at
+      from table_kitchen_tickets
+      where session_id = ${session.id}
+        and printed_at is null
+        and print_claimed_at is null
+        and ready_at is not null
+        and ready_at > now()
+      order by id asc
+      for update skip locked
+    `);
+    const pendingRows = (
+      Array.isArray(pendingRes)
+        ? pendingRes
+        : Array.isArray((pendingRes as { rows?: unknown[] }).rows)
+          ? (pendingRes as { rows: FlushedRow[] }).rows
+          : []
+    ) as FlushedRow[];
+
+    const flushedTickets: AdminTableKitchenTicket[] = [];
+    for (const pr of pendingRows) {
+      const st: "kitchen" | "counter" =
+        pr.prep_station === "counter" ? "counter" : "kitchen";
+      if (flushPendingOnly && body.prepStation && st !== explicitStation) {
+        continue;
+      }
+      const printerConfigured =
+        st === "counter"
+          ? Boolean(hwSettings.cashierPrinterName)
+          : Boolean(hwSettings.kitchenPrinterName);
+      const shouldClaim = claimForImmediatePrint && printerConfigured;
+
+      await tx
+        .update(tableKitchenTickets)
+        .set({
+          readyAt: now,
+          ...(shouldClaim ? { printClaimedAt: now } : {}),
+        })
+        .where(eq(tableKitchenTickets.id, Number(pr.id)));
+
+      let parsedItems: AdminKitchenTicketItem[] = [];
+      try {
+        const raw = JSON.parse(pr.items_json) as unknown;
+        if (Array.isArray(raw)) {
+          parsedItems = raw as AdminKitchenTicketItem[];
+        }
+      } catch {
+        parsedItems = [];
+      }
+
+      flushedTickets.push({
+        id: Number(pr.id),
+        tableId: Number(pr.table_id),
+        sessionId: Number(pr.session_id),
+        ticketNumber: Number(pr.ticket_number),
+        prepStation: st,
+        actorName: pr.actor_name,
+        note: pr.note ?? null,
+        items: parsedItems,
+        readyAt: now.toISOString(),
+        printedAt: null,
+        createdAt:
+          pr.created_at instanceof Date ? pr.created_at.toISOString() : String(pr.created_at),
+      });
+    }
+
+    if (flushPendingOnly) {
+      if (flushedTickets.length === 0) {
+        return { nothingPending: true as const, session };
+      }
+      return {
+        nothingPending: false as const,
+        session,
+        tickets: flushedTickets,
+      };
     }
 
     const sessionItems = await tx
@@ -137,6 +232,13 @@ export async function POST(
     }
 
     if (kitchenItems.length === 0 && counterItems.length === 0) {
+      if (flushedTickets.length > 0) {
+        return {
+          nothingPending: false as const,
+          session,
+          tickets: flushedTickets,
+        };
+      }
       return { nothingPending: true as const, session };
     }
 
@@ -183,7 +285,8 @@ export async function POST(
           actorName: effectiveActorName,
           note: ticketNote,
           itemsJson: JSON.stringify(batch.items),
-          printClaimedAt: shouldClaim ? new Date() : null,
+          readyAt: now,
+          printClaimedAt: shouldClaim ? now : null,
           printedAt: null,
         })
         .returning();
@@ -217,7 +320,7 @@ export async function POST(
     return {
       nothingPending: false as const,
       session,
-      tickets: createdTickets,
+      tickets: [...flushedTickets, ...createdTickets],
     };
   });
 

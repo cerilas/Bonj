@@ -528,6 +528,7 @@ export function AdminTablesPanel({
       customOrderText?: string;
       note?: string;
       prepStation?: "kitchen" | "counter";
+      flushPendingOnly?: boolean;
       forcePrintNotice?: boolean;
     },
   ) {
@@ -543,6 +544,7 @@ export function AdminTablesPanel({
         customOrderText: options?.customOrderText,
         note: options?.note,
         prepStation: options?.prepStation,
+        flushPendingOnly: options?.flushPendingOnly,
         claimForImmediatePrint: canClaimLocal,
       }),
     });
@@ -715,6 +717,9 @@ export function AdminTablesPanel({
         item?: { id: number };
         prepStation?: MenuPrepStation;
         ticket?: AdminTableKitchenTicket | null;
+        queuedCounterTicket?: AdminTableKitchenTicket | null;
+        counterBatchWaitSeconds?: number | null;
+        counterBatchMerged?: boolean;
         table?: { id: number; name: string; zone: string };
         session?: {
           openedAt: string;
@@ -733,6 +738,11 @@ export function AdminTablesPanel({
           const stLabel = data.ticket.prepStation === "counter" ? "Tezgah Fişi" : "Mutfak Fişi";
           flashNotice(`${stLabel} #${data.ticket.ticketNumber} yazıcıya iletildi.`);
         }
+      } else if (data.queuedCounterTicket) {
+        const waitSec = data.counterBatchWaitSeconds ?? 90;
+        flashNotice(
+          `Tezgah Fişi #${data.queuedCounterTicket.ticketNumber} masaya eklendi (${waitSec} sn içinde tüm masa tek fiş çıkacak).`,
+        );
       }
       await loadSnapshot();
     } catch (err) {
@@ -1240,6 +1250,21 @@ export function AdminTablesPanel({
 
   const activeSession = selectedTable?.activeSession ?? null;
   const kitchenTickets = activeSession?.kitchenTickets ?? [];
+  const waitingCounterTicket = useMemo(() => {
+    if (!activeSession) return null;
+    return (
+      activeSession.kitchenTickets.find(
+        (t) =>
+          t.prepStation === "counter" &&
+          !t.printedAt &&
+          Boolean(t.readyAt) &&
+          new Date(t.readyAt as string).getTime() > nowMs,
+      ) ?? null
+    );
+  }, [activeSession, nowMs]);
+  const waitingCounterSeconds = waitingCounterTicket?.readyAt
+    ? Math.max(0, Math.ceil((new Date(waitingCounterTicket.readyAt).getTime() - nowMs) / 1000))
+    : 0;
   const pendingKitchenCount = activeSession
     ? activeSession.items.reduce(
         (sum, item) => sum + Math.max(0, item.quantity - (item.kitchenSentQuantity ?? 0)),
@@ -1813,6 +1838,34 @@ export function AdminTablesPanel({
                   >
                     Not / Taşı
                   </button>
+                  {waitingCounterTicket && waitingCounterSeconds > 0 && (
+                    <button
+                      type="button"
+                      className="admin-pos-tool-btn is-kitchen-pending"
+                      disabled={busy}
+                      onClick={async () => {
+                        if (!selectedTable || busy) return;
+                        setBusy(true);
+                        setError("");
+                        try {
+                          await sendDeltaToKitchen(selectedTable.id, {
+                            flushPendingOnly: true,
+                            prepStation: "counter",
+                            forcePrintNotice: true,
+                          });
+                          await loadSnapshot();
+                        } catch (err) {
+                          setError(
+                            err instanceof Error ? err.message : "Tezgah fişi gönderilemedi.",
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      Tezgah Birleşiyor ({waitingCounterSeconds} sn) · Şimdi Yazdır
+                    </button>
+                  )}
                   {activeSession.items.length > 0 && (
                     <button
                       type="button"
@@ -2323,7 +2376,9 @@ export function AdminTablesPanel({
                         const allSent = waitingQty === 0 && sentQty > 0;
                         const statusLabel = isCounter
                           ? allSent
-                            ? "✓ Tezgahta"
+                            ? waitingCounterSeconds > 0
+                              ? "⏳ Tezgah Birleşiyor"
+                              : "✓ Tezgahta"
                             : sentQty > 0
                               ? `${sentQty} tezgahta · ${waitingQty} yeni`
                               : "Tezgah · Bekliyor"

@@ -200,6 +200,7 @@ export async function POST(request: Request) {
       where t.printed_at is null
         and coalesce(t.prep_station, 'kitchen') in ${stationSqlList}
         and t.created_at > now() - interval '2 hours'
+        and (t.ready_at is null or t.ready_at <= now())
         and (t.print_claimed_at is null or t.print_claimed_at < now() - interval '25 seconds')
       order by t.id asc
       limit 8
@@ -272,7 +273,8 @@ export async function POST(request: Request) {
         openedAt: createdAtIso,
         closedAt: null,
         guestCount: Number(t.guest_count) > 0 ? Number(t.guest_count) : 1,
-        customerName: t.customer_name ?? null,
+        customerName:
+          t.customer_name ?? (t.actor_name ? `Garson: ${t.actor_name}` : null),
         actorName: t.actor_name || "Garson",
         ticketNumber: Number(t.ticket_number),
         note: t.ticket_note ?? t.session_note ?? null,

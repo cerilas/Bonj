@@ -216,6 +216,15 @@ export async function POST(
       }
     }
 
+    // Immediately release any table-batched counter slips waiting on countdown when the table closes
+    await tx.execute(sql`
+      update table_kitchen_tickets
+      set ready_at = now()
+      where session_id = ${session.id}
+        and printed_at is null
+        and (ready_at is null or ready_at > now())
+    `);
+
     const methodLabel =
       paymentMethod === "cash"
         ? "Nakit"

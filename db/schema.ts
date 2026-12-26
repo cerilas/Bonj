@@ -639,6 +639,7 @@ export const tableKitchenTickets = pgTable(
     actorName: varchar("actor_name", { length: 120 }).notNull().default("Kasa"),
     note: text("note"),
     itemsJson: text("items_json").notNull(),
+    readyAt: timestamp("ready_at", { withTimezone: true }),
     printClaimedAt: timestamp("print_claimed_at", { withTimezone: true }),
     printedAt: timestamp("printed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })

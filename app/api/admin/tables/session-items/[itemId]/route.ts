@@ -1,8 +1,18 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { tableSessionItems, tableSessions } from "@/db/schema";
-import { ensureKitchenSchemaReady } from "@/lib/admin-tables";
+import {
+  menuItems,
+  tableKitchenTickets,
+  tableSessionItems,
+  tableSessions,
+} from "@/db/schema";
+import {
+  ensureKitchenSchemaReady,
+  syncPendingUnprintedTicketItem,
+  upsertCounterBatchTicket,
+} from "@/lib/admin-tables";
+import { getPosHardwareSettings } from "@/lib/pos-hardware";
 import { getTableOperator, logTableActivity, staffRoleLabel } from "@/lib/staff-auth";
 
 export async function PATCH(
@@ -32,12 +42,17 @@ export async function PATCH(
       id: tableSessionItems.id,
       sessionId: tableSessionItems.sessionId,
       productName: tableSessionItems.productName,
+      quantity: tableSessionItems.quantity,
+      note: tableSessionItems.note,
       paidQuantity: tableSessionItems.paidQuantity,
       kitchenSentQuantity: tableSessionItems.kitchenSentQuantity,
+      prepStation: menuItems.prepStation,
       tableId: tableSessions.tableId,
+      sessionOpenedAt: tableSessions.openedAt,
     })
     .from(tableSessionItems)
     .innerJoin(tableSessions, eq(tableSessionItems.sessionId, tableSessions.id))
+    .leftJoin(menuItems, eq(tableSessionItems.menuItemId, menuItems.id))
     .where(eq(tableSessionItems.id, id))
     .limit(1);
 
@@ -60,6 +75,12 @@ export async function PATCH(
 
     if (qty <= 0) {
       await db.delete(tableSessionItems).where(eq(tableSessionItems.id, id));
+      await syncPendingUnprintedTicketItem({
+        sessionId: existing.sessionId,
+        itemId: id,
+        productName: existing.productName,
+        removeAll: true,
+      });
       await logTableActivity({
         tableId: existing.tableId,
         sessionId: existing.sessionId,
@@ -69,8 +90,16 @@ export async function PATCH(
       });
       return NextResponse.json({ ok: true, deleted: true });
     }
+
     const clampedQty = Math.min(99, qty);
-    const nextSentQty = Math.min(clampedQty, Math.max(0, existing.kitchenSentQuantity ?? 0));
+    const prevSent = Math.max(0, existing.kitchenSentQuantity ?? 0);
+    const hwSettings = await getPosHardwareSettings();
+    const isIncreasing = clampedQty > existing.quantity;
+    const autoSendDelta = isIncreasing && Boolean(hwSettings.autoPrintKitchenOnOrder);
+    const nextSentQty = autoSendDelta
+      ? clampedQty
+      : Math.min(clampedQty, prevSent);
+
     await db
       .update(tableSessionItems)
       .set({
@@ -79,6 +108,57 @@ export async function PATCH(
         updatedAt: new Date(),
       })
       .where(eq(tableSessionItems.id, id));
+
+    if (clampedQty < existing.quantity) {
+      await syncPendingUnprintedTicketItem({
+        sessionId: existing.sessionId,
+        itemId: id,
+        productName: existing.productName,
+        deltaQty: clampedQty - existing.quantity,
+      });
+    } else if (autoSendDelta) {
+      const deltaQty = Math.max(1, clampedQty - prevSent);
+      const station = existing.prepStation === "counter" ? "counter" : "kitchen";
+      if (station === "counter") {
+        await upsertCounterBatchTicket({
+          tableId: existing.tableId,
+          sessionId: existing.sessionId,
+          sessionOpenedAt: existing.sessionOpenedAt,
+          actorName: operator.actorName,
+          itemId: id,
+          productName: existing.productName,
+          deltaQty,
+          note: existing.note ?? null,
+        });
+      } else {
+        const existingTickets = await db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(tableKitchenTickets)
+          .where(eq(tableKitchenTickets.sessionId, existing.sessionId));
+        const nextTicketNumber = (existingTickets[0]?.count ?? 0) + 1;
+        const now = new Date();
+        await db.insert(tableKitchenTickets).values({
+          tableId: existing.tableId,
+          sessionId: existing.sessionId,
+          ticketNumber: nextTicketNumber,
+          prepStation: "kitchen",
+          actorName: operator.actorName,
+          note: null,
+          itemsJson: JSON.stringify([
+            {
+              itemId: id,
+              productName: existing.productName,
+              quantity: deltaQty,
+              note: existing.note ?? null,
+            },
+          ]),
+          readyAt: now,
+          printClaimedAt: null,
+          printedAt: null,
+        });
+      }
+    }
+
     await logTableActivity({
       tableId: existing.tableId,
       sessionId: existing.sessionId,
@@ -89,10 +169,17 @@ export async function PATCH(
   }
 
   if (body.note !== undefined) {
+    const cleanNote = String(body.note).trim().slice(0, 180) || null;
     await db
       .update(tableSessionItems)
-      .set({ note: String(body.note).trim().slice(0, 180) || null, updatedAt: new Date() })
+      .set({ note: cleanNote, updatedAt: new Date() })
       .where(eq(tableSessionItems.id, id));
+    await syncPendingUnprintedTicketItem({
+      sessionId: existing.sessionId,
+      itemId: id,
+      productName: existing.productName,
+      newNote: cleanNote,
+    });
   }
 
   return NextResponse.json({ ok: true });
@@ -141,6 +228,12 @@ export async function DELETE(
     }
 
     await db.delete(tableSessionItems).where(eq(tableSessionItems.id, id));
+    await syncPendingUnprintedTicketItem({
+      sessionId: existing.sessionId,
+      itemId: id,
+      productName: existing.productName,
+      removeAll: true,
+    });
     await logTableActivity({
       tableId: existing.tableId,
       sessionId: existing.sessionId,

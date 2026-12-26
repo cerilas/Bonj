@@ -33,6 +33,7 @@ export type AdminTableSessionItem = {
 };
 
 export type AdminKitchenTicketItem = {
+  itemId?: number | null;
   productName: string;
   quantity: number;
   note: string | null;
@@ -47,6 +48,7 @@ export type AdminTableKitchenTicket = {
   actorName: string;
   note: string | null;
   items: AdminKitchenTicketItem[];
+  readyAt?: string | null;
   printedAt?: string | null;
   createdAt: string;
 };
@@ -256,6 +258,10 @@ export async function ensureKitchenSchemaReady() {
       ? printedColCheck.length > 0
       : Array.isArray((printedColCheck as { rows?: unknown[] }).rows) &&
         ((printedColCheck as { rows: unknown[] }).rows.length > 0);
+    await db.execute(sql`
+      alter table table_kitchen_tickets
+      add column if not exists ready_at timestamptz
+    `);
     await db.execute(sql`
       alter table table_kitchen_tickets
       add column if not exists print_claimed_at timestamptz
@@ -551,6 +557,8 @@ export async function getAdminTablesSnapshot(): Promise<AdminTablesSnapshot> {
       actorName: row.actorName,
       note: row.note ?? null,
       items: parsedItems,
+      readyAt: row.readyAt ? row.readyAt.toISOString() : null,
+      printedAt: row.printedAt ? row.printedAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
     });
     ticketsBySession.set(row.sessionId, list);
@@ -815,4 +823,269 @@ export async function getAdminTablesSnapshot(): Promise<AdminTablesSnapshot> {
       todayClosedCount,
     },
   };
+}
+
+function extractSqlRows<T>(res: unknown): T[] {
+  if (Array.isArray(res)) return res as T[];
+  if (res && typeof res === "object" && Array.isArray((res as { rows?: unknown[] }).rows)) {
+    return (res as { rows: T[] }).rows;
+  }
+  return [];
+}
+
+function parseTicketItemsJson(rawJson: string | null | undefined): AdminKitchenTicketItem[] {
+  if (!rawJson) return [];
+  try {
+    const raw = JSON.parse(rawJson) as unknown;
+    if (!Array.isArray(raw)) return [];
+    return raw.map((it) => {
+      const obj = (it ?? {}) as Record<string, unknown>;
+      return {
+        itemId: typeof obj.itemId === "number" ? obj.itemId : null,
+        productName: String(obj.productName ?? ""),
+        quantity: Math.max(1, Number(obj.quantity ?? 1) || 1),
+        note: obj.note ? String(obj.note) : null,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Computes when a table-batched COUNTER ("Tezgah") ticket becomes eligible to print:
+ * - Newly opened table (opened <= 3 min ago): waits 90s (1.5 min) after the latest item, capped at 150s from first item.
+ * - Already open table (opened > 3 min ago): waits 45s after the latest item, capped at 105s from first item.
+ */
+export function computeCounterBatchReadyAt(
+  sessionOpenedAt: Date,
+  firstQueuedAt: Date,
+  now = new Date(),
+): Date {
+  const sessionAgeMs = Math.max(0, now.getTime() - sessionOpenedAt.getTime());
+  const isNewlyOpenedTable = sessionAgeMs <= 3 * 60 * 1000;
+  const idleWaitMs = isNewlyOpenedTable ? 90_000 : 45_000;
+  const maxCapMs = isNewlyOpenedTable ? 150_000 : 105_000;
+  const targetMs = Math.min(firstQueuedAt.getTime() + maxCapMs, now.getTime() + idleWaitMs);
+  return new Date(Math.max(now.getTime() + 5_000, targetMs));
+}
+
+export async function upsertCounterBatchTicket(input: {
+  tableId: number;
+  sessionId: number;
+  sessionOpenedAt: Date;
+  actorName: string;
+  itemId: number;
+  productName: string;
+  deltaQty: number;
+  note: string | null;
+}): Promise<{
+  ticket: AdminTableKitchenTicket;
+  merged: boolean;
+  waitSeconds: number;
+}> {
+  await ensureKitchenSchemaReady();
+  const db = getDb();
+  const now = new Date();
+  const cleanNote = input.note ? input.note.trim() || null : null;
+
+  return db.transaction(async (tx) => {
+    type PendingRow = {
+      id: number;
+      ticket_number: number;
+      actor_name: string;
+      note: string | null;
+      items_json: string;
+      created_at: Date | string;
+    };
+
+    const lockedRes = await tx.execute(sql`
+      select id, ticket_number, actor_name, note, items_json, created_at
+      from table_kitchen_tickets
+      where session_id = ${input.sessionId}
+        and coalesce(prep_station, 'kitchen') = 'counter'
+        and printed_at is null
+        and print_claimed_at is null
+      order by id desc
+      limit 1
+      for update
+    `);
+    const existing = extractSqlRows<PendingRow>(lockedRes)[0];
+
+    if (existing) {
+      const firstCreatedAt =
+        existing.created_at instanceof Date
+          ? existing.created_at
+          : new Date(String(existing.created_at));
+      const items = parseTicketItemsJson(existing.items_json);
+      const matchIdx = items.findIndex(
+        (entry) =>
+          (entry.itemId && entry.itemId === input.itemId && (entry.note ?? null) === cleanNote) ||
+          (entry.productName === input.productName && (entry.note ?? null) === cleanNote),
+      );
+      if (matchIdx >= 0) {
+        items[matchIdx] = {
+          ...items[matchIdx],
+          itemId: items[matchIdx].itemId ?? input.itemId,
+          quantity: items[matchIdx].quantity + input.deltaQty,
+        };
+      } else {
+        items.push({
+          itemId: input.itemId,
+          productName: input.productName,
+          quantity: input.deltaQty,
+          note: cleanNote,
+        });
+      }
+
+      const nextReadyAt = computeCounterBatchReadyAt(input.sessionOpenedAt, firstCreatedAt, now);
+      await tx
+        .update(tableKitchenTickets)
+        .set({
+          actorName: input.actorName || existing.actor_name,
+          itemsJson: JSON.stringify(items),
+          readyAt: nextReadyAt,
+        })
+        .where(eq(tableKitchenTickets.id, Number(existing.id)));
+
+      const waitSeconds = Math.max(
+        5,
+        Math.round((nextReadyAt.getTime() - now.getTime()) / 1000),
+      );
+      return {
+        merged: true,
+        waitSeconds,
+        ticket: {
+          id: Number(existing.id),
+          tableId: input.tableId,
+          sessionId: input.sessionId,
+          ticketNumber: Number(existing.ticket_number),
+          prepStation: "counter",
+          actorName: input.actorName || existing.actor_name,
+          note: existing.note ?? null,
+          items,
+          readyAt: nextReadyAt.toISOString(),
+          printedAt: null,
+          createdAt: firstCreatedAt.toISOString(),
+        },
+      };
+    }
+
+    const existingTickets = await tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(tableKitchenTickets)
+      .where(eq(tableKitchenTickets.sessionId, input.sessionId));
+    const nextTicketNumber = (existingTickets[0]?.count ?? 0) + 1;
+    const readyAt = computeCounterBatchReadyAt(input.sessionOpenedAt, now, now);
+    const items: AdminKitchenTicketItem[] = [
+      {
+        itemId: input.itemId,
+        productName: input.productName,
+        quantity: input.deltaQty,
+        note: cleanNote,
+      },
+    ];
+
+    const [created] = await tx
+      .insert(tableKitchenTickets)
+      .values({
+        tableId: input.tableId,
+        sessionId: input.sessionId,
+        ticketNumber: nextTicketNumber,
+        prepStation: "counter",
+        actorName: input.actorName,
+        note: null,
+        itemsJson: JSON.stringify(items),
+        readyAt,
+        printClaimedAt: null,
+        printedAt: null,
+      })
+      .returning();
+
+    const waitSeconds = Math.max(5, Math.round((readyAt.getTime() - now.getTime()) / 1000));
+    return {
+      merged: false,
+      waitSeconds,
+      ticket: {
+        id: created.id,
+        tableId: created.tableId,
+        sessionId: created.sessionId,
+        ticketNumber: created.ticketNumber,
+        prepStation: "counter",
+        actorName: created.actorName,
+        note: created.note ?? null,
+        items,
+        readyAt: readyAt.toISOString(),
+        printedAt: null,
+        createdAt: created.createdAt.toISOString(),
+      },
+    };
+  });
+}
+
+export async function syncPendingUnprintedTicketItem(input: {
+  sessionId: number;
+  itemId: number;
+  productName?: string;
+  deltaQty?: number;
+  newNote?: string | null;
+  removeAll?: boolean;
+}): Promise<void> {
+  await ensureKitchenSchemaReady();
+  const db = getDb();
+
+  await db.transaction(async (tx) => {
+    type PendingTicketRow = {
+      id: number;
+      items_json: string;
+    };
+    const res = await tx.execute(sql`
+      select id, items_json
+      from table_kitchen_tickets
+      where session_id = ${input.sessionId}
+        and printed_at is null
+        and print_claimed_at is null
+      order by id desc
+      for update
+    `);
+    const rows = extractSqlRows<PendingTicketRow>(res);
+    if (rows.length === 0) return;
+
+    for (const row of rows) {
+      const items = parseTicketItemsJson(row.items_json);
+      let idx = items.findIndex((it) => it.itemId === input.itemId);
+      if (idx < 0 && input.productName) {
+        idx = items.findIndex((it) => !it.itemId && it.productName === input.productName);
+      }
+      if (idx < 0) continue;
+
+      if (input.removeAll) {
+        items.splice(idx, 1);
+      } else {
+        if (typeof input.deltaQty === "number" && input.deltaQty !== 0) {
+          const nextQ = items[idx].quantity + input.deltaQty;
+          if (nextQ <= 0) {
+            items.splice(idx, 1);
+          } else {
+            items[idx] = { ...items[idx], quantity: nextQ };
+          }
+        }
+        if (input.newNote !== undefined && items[idx]) {
+          items[idx] = { ...items[idx], note: input.newNote };
+        }
+      }
+
+      if (items.length === 0) {
+        await tx
+          .delete(tableKitchenTickets)
+          .where(eq(tableKitchenTickets.id, Number(row.id)));
+      } else {
+        await tx
+          .update(tableKitchenTickets)
+          .set({ itemsJson: JSON.stringify(items) })
+          .where(eq(tableKitchenTickets.id, Number(row.id)));
+      }
+      break;
+    }
+  });
 }

@@ -1021,7 +1021,7 @@ function Build-ReceiptLines {
         if ([int]$Payload.guestCount -gt 0) {
             $lines.Add("${padL}Kisi    : $($Payload.guestCount)")
         }
-        if ($Payload.customerName -and ([string]$Payload.customerName -ne $actorLabel)) {
+        if ($Payload.customerName -and ([string]$Payload.customerName -ne $actorLabel) -and (-not ([string]$Payload.customerName).StartsWith("Garson:"))) {
             $lines.Add("${padL}Musteri : $($Payload.customerName)")
         }
         $lines.Add($eqSep)

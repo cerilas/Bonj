@@ -8,7 +8,12 @@ import {
   tableSessionItems,
   tableSessions,
 } from "@/db/schema";
-import { ensureKitchenSchemaReady, type AdminKitchenTicketItem } from "@/lib/admin-tables";
+import {
+  ensureKitchenSchemaReady,
+  upsertCounterBatchTicket,
+  type AdminKitchenTicketItem,
+  type AdminTableKitchenTicket,
+} from "@/lib/admin-tables";
 import { getPosHardwareSettings } from "@/lib/pos-hardware";
 import { getTableOperator, logTableActivity, staffRoleLabel } from "@/lib/staff-auth";
 
@@ -109,7 +114,11 @@ export async function POST(
       : Boolean(hwSettings.kitchenPrinterName);
   const shouldClaimNow = claimForImmediatePrint && targetPrinterConfigured;
 
-  async function createAutoKitchenTicket(deltaQty: number, itemNote: string | null) {
+  async function createImmediateKitchenTicket(
+    itemId: number,
+    deltaQty: number,
+    itemNote: string | null,
+  ): Promise<AdminTableKitchenTicket> {
     const existingTickets = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(tableKitchenTickets)
@@ -117,22 +126,25 @@ export async function POST(
     const nextTicketNumber = (existingTickets[0]?.count ?? 0) + 1;
     const ticketItems: AdminKitchenTicketItem[] = [
       {
+        itemId,
         productName: resolvedName,
         quantity: deltaQty,
         note: itemNote,
       },
     ];
+    const now = new Date();
     const [createdTicket] = await db
       .insert(tableKitchenTickets)
       .values({
         tableId,
         sessionId: session.id,
         ticketNumber: nextTicketNumber,
-        prepStation: resolvedPrepStation,
+        prepStation: "kitchen",
         actorName: operator!.actorName,
         note: null,
         itemsJson: JSON.stringify(ticketItems),
-        printClaimedAt: shouldClaimNow ? new Date() : null,
+        readyAt: now,
+        printClaimedAt: shouldClaimNow ? now : null,
         printedAt: null,
       })
       .returning();
@@ -142,10 +154,12 @@ export async function POST(
       tableId: createdTicket.tableId,
       sessionId: createdTicket.sessionId,
       ticketNumber: createdTicket.ticketNumber,
-      prepStation: resolvedPrepStation,
+      prepStation: "kitchen",
       actorName: createdTicket.actorName,
       note: createdTicket.note ?? null,
       items: ticketItems,
+      readyAt: now.toISOString(),
+      printedAt: null,
       createdAt: createdTicket.createdAt.toISOString(),
     };
   }
@@ -176,7 +190,7 @@ export async function POST(
     if (existingItem) {
       const nextQty = existingItem.quantity + quantity;
       const prevSent = Math.max(0, existingItem.kitchenSentQuantity ?? 0);
-      const deltaToKitchen = Math.max(1, nextQty - prevSent);
+      const deltaToPrep = Math.max(1, nextQty - prevSent);
       const [updated] = await db
         .update(tableSessionItems)
         .set({
@@ -187,9 +201,30 @@ export async function POST(
         .where(eq(tableSessionItems.id, existingItem.id))
         .returning();
 
-      const ticket = shouldAutoCreatePrepTicket
-        ? await createAutoKitchenTicket(deltaToKitchen, null)
-        : null;
+      let ticket: AdminTableKitchenTicket | null = null;
+      let queuedCounterTicket: AdminTableKitchenTicket | null = null;
+      let counterBatchWaitSeconds: number | null = null;
+      let counterBatchMerged = false;
+
+      if (shouldAutoCreatePrepTicket) {
+        if (resolvedPrepStation === "counter") {
+          const batched = await upsertCounterBatchTicket({
+            tableId,
+            sessionId: session.id,
+            sessionOpenedAt: session.openedAt,
+            actorName: operator.actorName,
+            itemId: updated.id,
+            productName: resolvedName,
+            deltaQty: deltaToPrep,
+            note: null,
+          });
+          queuedCounterTicket = batched.ticket;
+          counterBatchWaitSeconds = batched.waitSeconds;
+          counterBatchMerged = batched.merged;
+        } else {
+          ticket = await createImmediateKitchenTicket(updated.id, deltaToPrep, null);
+        }
+      }
 
       await logTableActivity({
         tableId,
@@ -205,6 +240,9 @@ export async function POST(
         prepStation: resolvedPrepStation,
         sessionId: session.id,
         ticket,
+        queuedCounterTicket,
+        counterBatchWaitSeconds,
+        counterBatchMerged,
         table,
         session: sessionMeta,
       });
@@ -225,9 +263,30 @@ export async function POST(
     })
     .returning();
 
-  const ticket = shouldAutoCreatePrepTicket
-    ? await createAutoKitchenTicket(quantity, note)
-    : null;
+  let ticket: AdminTableKitchenTicket | null = null;
+  let queuedCounterTicket: AdminTableKitchenTicket | null = null;
+  let counterBatchWaitSeconds: number | null = null;
+  let counterBatchMerged = false;
+
+  if (shouldAutoCreatePrepTicket) {
+    if (resolvedPrepStation === "counter") {
+      const batched = await upsertCounterBatchTicket({
+        tableId,
+        sessionId: session.id,
+        sessionOpenedAt: session.openedAt,
+        actorName: operator.actorName,
+        itemId: inserted.id,
+        productName: resolvedName,
+        deltaQty: quantity,
+        note,
+      });
+      queuedCounterTicket = batched.ticket;
+      counterBatchWaitSeconds = batched.waitSeconds;
+      counterBatchMerged = batched.merged;
+    } else {
+      ticket = await createImmediateKitchenTicket(inserted.id, quantity, note);
+    }
+  }
 
   const noteTag = note ? ` [Not: ${note}]` : "";
   await logTableActivity({
@@ -245,6 +304,9 @@ export async function POST(
       prepStation: resolvedPrepStation,
       sessionId: session.id,
       ticket,
+      queuedCounterTicket,
+      counterBatchWaitSeconds,
+      counterBatchMerged,
       table,
       session: sessionMeta,
     },
