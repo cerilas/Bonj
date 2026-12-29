@@ -94,8 +94,13 @@ export async function PATCH(
     const clampedQty = Math.min(99, qty);
     const prevSent = Math.max(0, existing.kitchenSentQuantity ?? 0);
     const hwSettings = await getPosHardwareSettings();
+    const station = existing.prepStation === "counter" ? "counter" : "kitchen";
+    const stationAutoEnabled =
+      station === "counter"
+        ? Boolean(hwSettings.autoPrintCounterOnOrder)
+        : Boolean(hwSettings.autoPrintKitchenOnOrder);
     const isIncreasing = clampedQty > existing.quantity;
-    const autoSendDelta = isIncreasing && Boolean(hwSettings.autoPrintKitchenOnOrder);
+    const autoSendDelta = isIncreasing && stationAutoEnabled;
     const nextSentQty = autoSendDelta
       ? clampedQty
       : Math.min(clampedQty, prevSent);
@@ -118,7 +123,6 @@ export async function PATCH(
       });
     } else if (autoSendDelta) {
       const deltaQty = Math.max(1, clampedQty - prevSent);
-      const station = existing.prepStation === "counter" ? "counter" : "kitchen";
       if (station === "counter") {
         await upsertCounterBatchTicket({
           tableId: existing.tableId,

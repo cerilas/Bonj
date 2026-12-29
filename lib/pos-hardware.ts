@@ -32,6 +32,7 @@ export type PosHardwareSettingsDTO = {
   kitchenPrinterName: string;
   paperWidthMm: 58 | 80;
   autoPrintCashierOnClose: boolean;
+  autoPrintCounterOnOrder: boolean;
   autoPrintKitchenOnOrder: boolean;
   bridgeToken?: string;
   lastAgentSyncAt: string | null;
@@ -55,7 +56,8 @@ async function ensurePosHardwareTable() {
       kitchen_printer_name varchar(160),
       paper_width_mm integer not null default 80,
       auto_print_cashier_on_close boolean not null default true,
-      auto_print_kitchen_on_order boolean not null default true,
+      auto_print_counter_on_order boolean not null default false,
+      auto_print_kitchen_on_order boolean not null default false,
       last_agent_sync_at timestamptz,
       last_known_monitors_json text,
       last_known_printers_json text,
@@ -67,6 +69,41 @@ async function ensurePosHardwareTable() {
     alter table pos_hardware_settings
     add column if not exists bridge_token varchar(96)
   `);
+  const counterColCheck = await db.execute(sql`
+    select 1
+    from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'pos_hardware_settings'
+      and column_name = 'auto_print_counter_on_order'
+    limit 1
+  `);
+  const hadCounterCol = Array.isArray(counterColCheck)
+    ? counterColCheck.length > 0
+    : Array.isArray((counterColCheck as { rows?: unknown[] }).rows) &&
+      ((counterColCheck as { rows: unknown[] }).rows.length > 0);
+  await db.execute(sql`
+    alter table pos_hardware_settings
+    add column if not exists auto_print_counter_on_order boolean not null default false
+  `);
+  if (!hadCounterCol) {
+    // One-time remote switch: disable both kitchen & counter order slips; keep counter bill-closing receipts ON
+    await db.execute(sql`
+      update pos_hardware_settings
+      set auto_print_cashier_on_close = true,
+          auto_print_counter_on_order = false,
+          auto_print_kitchen_on_order = false,
+          updated_at = now()
+    `);
+    try {
+      await db.execute(sql`
+        update table_kitchen_tickets
+        set printed_at = now()
+        where printed_at is null
+      `);
+    } catch {
+      // Ignore if table_kitchen_tickets hasn't been created yet
+    }
+  }
   await db.execute(sql`
     create unique index if not exists pos_hardware_settings_terminal_uidx
     on pos_hardware_settings (terminal_key)
@@ -126,7 +163,8 @@ export async function getPosHardwareSettings(terminalKey = "main"): Promise<PosH
     kitchenPrinterName: row.kitchenPrinterName ?? "",
     paperWidthMm: row.paperWidthMm === 58 ? 58 : 80,
     autoPrintCashierOnClose: row.autoPrintCashierOnClose,
-    autoPrintKitchenOnOrder: row.autoPrintKitchenOnOrder,
+    autoPrintCounterOnOrder: Boolean(row.autoPrintCounterOnOrder),
+    autoPrintKitchenOnOrder: Boolean(row.autoPrintKitchenOnOrder),
     bridgeToken,
     lastAgentSyncAt: row.lastAgentSyncAt ? row.lastAgentSyncAt.toISOString() : null,
     lastKnownMonitors: parseJsonArray<SavedMonitorSnapshot>(row.lastKnownMonitorsJson),
@@ -143,6 +181,7 @@ export async function savePosHardwareSettings(input: {
   kitchenPrinterName?: string | null;
   paperWidthMm?: number;
   autoPrintCashierOnClose?: boolean;
+  autoPrintCounterOnOrder?: boolean;
   autoPrintKitchenOnOrder?: boolean;
   lastKnownMonitors?: SavedMonitorSnapshot[];
   lastKnownPrinters?: SavedPrinterSnapshot[];
@@ -177,6 +216,10 @@ export async function savePosHardwareSettings(input: {
     typeof input.autoPrintCashierOnClose === "boolean"
       ? input.autoPrintCashierOnClose
       : current.autoPrintCashierOnClose;
+  const autoPrintCounterOnOrder =
+    typeof input.autoPrintCounterOnOrder === "boolean"
+      ? input.autoPrintCounterOnOrder
+      : current.autoPrintCounterOnOrder;
   const autoPrintKitchenOnOrder =
     typeof input.autoPrintKitchenOnOrder === "boolean"
       ? input.autoPrintKitchenOnOrder
@@ -201,6 +244,7 @@ export async function savePosHardwareSettings(input: {
       kitchenPrinterName,
       paperWidthMm,
       autoPrintCashierOnClose,
+      autoPrintCounterOnOrder,
       autoPrintKitchenOnOrder,
       ...(monitorsJson !== undefined ? { lastKnownMonitorsJson: monitorsJson } : {}),
       ...(printersJson !== undefined ? { lastKnownPrintersJson: printersJson } : {}),

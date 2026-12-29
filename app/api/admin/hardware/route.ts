@@ -40,6 +40,7 @@ export async function PUT(request: Request) {
       kitchenPrinterName?: string | null;
       paperWidthMm?: number;
       autoPrintCashierOnClose?: boolean;
+      autoPrintCounterOnOrder?: boolean;
       autoPrintKitchenOnOrder?: boolean;
       lastKnownMonitors?: SavedMonitorSnapshot[];
       lastKnownPrinters?: SavedPrinterSnapshot[];
@@ -60,6 +61,10 @@ export async function PUT(request: Request) {
       autoPrintCashierOnClose:
         typeof body.autoPrintCashierOnClose === "boolean"
           ? body.autoPrintCashierOnClose
+          : undefined,
+      autoPrintCounterOnOrder:
+        typeof body.autoPrintCounterOnOrder === "boolean"
+          ? body.autoPrintCounterOnOrder
           : undefined,
       autoPrintKitchenOnOrder:
         typeof body.autoPrintKitchenOnOrder === "boolean"

@@ -998,7 +998,9 @@ export function AdminDashboard({
         const canPrintHere = await refreshBridgeAndSync();
         if (!canPrintHere || !active) return;
         const hw = hwSettingsRef.current;
-        if (!hw.kitchenPrinterName && !hw.cashierPrinterName) return;
+        const wantKitchenSlips = Boolean(hw.autoPrintKitchenOnOrder && hw.kitchenPrinterName);
+        const wantCounterSlips = Boolean(hw.autoPrintCounterOnOrder && hw.cashierPrinterName);
+        if (!wantKitchenSlips && !wantCounterSlips) return;
 
         const res = await fetch("/api/pos/print-queue", {
           method: "POST",

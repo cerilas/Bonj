@@ -54,6 +54,16 @@ export async function POST(
 
   await ensureKitchenSchemaReady();
   const hwSettings = await getPosHardwareSettings();
+  const kitchenEnabled = Boolean(hwSettings.autoPrintKitchenOnOrder);
+  const counterEnabled = Boolean(hwSettings.autoPrintCounterOnOrder);
+  if (!kitchenEnabled && !counterEnabled) {
+    return NextResponse.json({
+      ok: true,
+      nothingPending: true,
+      ticket: null,
+      tickets: [],
+    });
+  }
   const db = getDb();
 
   const [table] = await db
@@ -128,6 +138,9 @@ export async function POST(
     for (const pr of pendingRows) {
       const st: "kitchen" | "counter" =
         pr.prep_station === "counter" ? "counter" : "kitchen";
+      if ((st === "kitchen" && !kitchenEnabled) || (st === "counter" && !counterEnabled)) {
+        continue;
+      }
       if (flushPendingOnly && body.prepStation && st !== explicitStation) {
         continue;
       }
@@ -198,9 +211,11 @@ export async function POST(
       )
       .orderBy(asc(tableSessionItems.createdAt), asc(tableSessionItems.id));
 
-    const unsentRows = sessionItems.filter(
-      (row) => row.quantity > Math.max(0, row.kitchenSentQuantity ?? 0),
-    );
+    const unsentRows = sessionItems.filter((row) => {
+      const rowStation = row.prepStation === "counter" ? "counter" : "kitchen";
+      const stationAllowed = rowStation === "counter" ? counterEnabled : kitchenEnabled;
+      return stationAllowed && row.quantity > Math.max(0, row.kitchenSentQuantity ?? 0);
+    });
 
     const kitchenItems: AdminKitchenTicketItem[] = [];
     const counterItems: AdminKitchenTicketItem[] = [];
@@ -216,19 +231,25 @@ export async function POST(
     }
 
     if (customOrderText) {
-      const targetList = explicitStation === "counter" ? counterItems : kitchenItems;
-      targetList.push({
-        productName: `ÖZEL: ${customOrderText}`,
-        quantity: 1,
-        note: ticketNote,
-      });
+      const stationAllowed = explicitStation === "counter" ? counterEnabled : kitchenEnabled;
+      if (stationAllowed) {
+        const targetList = explicitStation === "counter" ? counterItems : kitchenItems;
+        targetList.push({
+          productName: `ÖZEL: ${customOrderText}`,
+          quantity: 1,
+          note: ticketNote,
+        });
+      }
     } else if (kitchenItems.length === 0 && counterItems.length === 0 && ticketNote) {
-      const targetList = explicitStation === "counter" ? counterItems : kitchenItems;
-      targetList.push({
-        productName: explicitStation === "counter" ? "Tezgah Özel Notu" : "Mutfak Özel Notu",
-        quantity: 1,
-        note: ticketNote,
-      });
+      const stationAllowed = explicitStation === "counter" ? counterEnabled : kitchenEnabled;
+      if (stationAllowed) {
+        const targetList = explicitStation === "counter" ? counterItems : kitchenItems;
+        targetList.push({
+          productName: explicitStation === "counter" ? "Tezgah Özel Notu" : "Mutfak Özel Notu",
+          quantity: 1,
+          note: ticketNote,
+        });
+      }
     }
 
     if (kitchenItems.length === 0 && counterItems.length === 0) {

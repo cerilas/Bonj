@@ -1248,10 +1248,14 @@ export function AdminTablesPanel({
     }
   }
 
+  const kitchenOrderSlipsEnabled = Boolean(hwSettings?.autoPrintKitchenOnOrder);
+  const counterOrderSlipsEnabled = Boolean(hwSettings?.autoPrintCounterOnOrder);
+  const anyOrderSlipsEnabled = kitchenOrderSlipsEnabled || counterOrderSlipsEnabled;
+
   const activeSession = selectedTable?.activeSession ?? null;
   const kitchenTickets = activeSession?.kitchenTickets ?? [];
   const waitingCounterTicket = useMemo(() => {
-    if (!activeSession) return null;
+    if (!activeSession || !counterOrderSlipsEnabled) return null;
     return (
       activeSession.kitchenTickets.find(
         (t) =>
@@ -1261,15 +1265,17 @@ export function AdminTablesPanel({
           new Date(t.readyAt as string).getTime() > nowMs,
       ) ?? null
     );
-  }, [activeSession, nowMs]);
+  }, [activeSession, counterOrderSlipsEnabled, nowMs]);
   const waitingCounterSeconds = waitingCounterTicket?.readyAt
     ? Math.max(0, Math.ceil((new Date(waitingCounterTicket.readyAt).getTime() - nowMs) / 1000))
     : 0;
   const pendingKitchenCount = activeSession
-    ? activeSession.items.reduce(
-        (sum, item) => sum + Math.max(0, item.quantity - (item.kitchenSentQuantity ?? 0)),
-        0,
-      )
+    ? activeSession.items.reduce((sum, item) => {
+        const stationOn =
+          item.prepStation === "counter" ? counterOrderSlipsEnabled : kitchenOrderSlipsEnabled;
+        if (!stationOn) return sum;
+        return sum + Math.max(0, item.quantity - (item.kitchenSentQuantity ?? 0));
+      }, 0)
     : 0;
   const kitchenModalTable: AdminCafeTable | null = useMemo(() => {
     if (!snapshot || kitchenModalTableId === null) return null;
@@ -1675,11 +1681,14 @@ export function AdminTablesPanel({
                   table.onlineOrders.reduce((s, o) => s + o.totalInKurus, 0);
                 const cardKitchenTickets = table.activeSession?.kitchenTickets ?? [];
                 const cardPendingKitchen = table.activeSession
-                  ? table.activeSession.items.reduce(
-                      (sum, item) =>
-                        sum + Math.max(0, item.quantity - (item.kitchenSentQuantity ?? 0)),
-                      0,
-                    )
+                  ? table.activeSession.items.reduce((sum, item) => {
+                      const stationOn =
+                        item.prepStation === "counter"
+                          ? counterOrderSlipsEnabled
+                          : kitchenOrderSlipsEnabled;
+                      if (!stationOn) return sum;
+                      return sum + Math.max(0, item.quantity - (item.kitchenSentQuantity ?? 0));
+                    }, 0)
                   : 0;
 
                 return (
@@ -1796,13 +1805,15 @@ export function AdminTablesPanel({
             </div>
 
             <div className="admin-pos-terminal-actions">
-              <button
-                type="button"
-                className={`admin-pos-tool-btn ${showSpecialKitchenBox ? "is-active" : ""}`}
-                onClick={() => setShowSpecialKitchenBox((v) => !v)}
-              >
-                Özel Sipariş / Not
-              </button>
+              {anyOrderSlipsEnabled && (
+                <button
+                  type="button"
+                  className={`admin-pos-tool-btn ${showSpecialKitchenBox ? "is-active" : ""}`}
+                  onClick={() => setShowSpecialKitchenBox((v) => !v)}
+                >
+                  Özel Sipariş / Not
+                </button>
+              )}
               {activeSession ? (
                 <>
                   <div className="admin-pos-guest-stepper">
@@ -1866,7 +1877,7 @@ export function AdminTablesPanel({
                       Tezgah Birleşiyor ({waitingCounterSeconds} sn) · Şimdi Yazdır
                     </button>
                   )}
-                  {activeSession.items.length > 0 && (
+                  {anyOrderSlipsEnabled && activeSession.items.length > 0 && (
                     <button
                       type="button"
                       className={`admin-pos-tool-btn ${
@@ -1877,7 +1888,7 @@ export function AdminTablesPanel({
                     >
                       {pendingKitchenCount > 0
                         ? `Mutfağa Gönder (${pendingKitchenCount} yeni)`
-                        : "Tümü Mutfakta ✓"}
+                        : "Tümü Gönderildi ✓"}
                     </button>
                   )}
                   {kitchenTickets.length > 0 && (
@@ -2374,19 +2385,24 @@ export function AdminTablesPanel({
                         );
                         const waitingQty = Math.max(0, item.quantity - sentQty);
                         const allSent = waitingQty === 0 && sentQty > 0;
-                        const statusLabel = isCounter
-                          ? allSent
-                            ? waitingCounterSeconds > 0
-                              ? "⏳ Tezgah Birleşiyor"
-                              : "✓ Tezgahta"
-                            : sentQty > 0
-                              ? `${sentQty} tezgahta · ${waitingQty} yeni`
-                              : "Tezgah · Bekliyor"
-                          : allSent
-                            ? "✓ Mutfakta"
-                            : sentQty > 0
-                              ? `${sentQty} mutfakta · ${waitingQty} yeni`
-                              : "Bekliyor";
+                        const stationSlipsEnabled = isCounter
+                          ? counterOrderSlipsEnabled
+                          : kitchenOrderSlipsEnabled;
+                        const statusLabel = !stationSlipsEnabled
+                          ? null
+                          : isCounter
+                            ? allSent
+                              ? waitingCounterSeconds > 0
+                                ? "⏳ Tezgah Birleşiyor"
+                                : "✓ Tezgahta"
+                              : sentQty > 0
+                                ? `${sentQty} tezgahta · ${waitingQty} yeni`
+                                : "Tezgah · Bekliyor"
+                            : allSent
+                              ? "✓ Mutfakta"
+                              : sentQty > 0
+                                ? `${sentQty} mutfakta · ${waitingQty} yeni`
+                                : "Bekliyor";
 
                         const isFullyPaid = item.unpaidQuantity === 0;
                         const isPartiallyPaid = item.paidQuantity > 0 && item.unpaidQuantity > 0;
@@ -2432,17 +2448,19 @@ export function AdminTablesPanel({
                                     {item.paidQuantity}× Ödendi · {item.unpaidQuantity}× Kalan
                                   </span>
                                 ) : null}
-                                <span
-                                  className={`admin-pos-item-kitchen-badge ${
-                                    isCounter
-                                      ? "is-counter"
-                                      : allSent
-                                        ? "is-sent"
-                                        : "is-pending"
-                                  }`}
-                                >
-                                  {statusLabel}
-                                </span>
+                                {statusLabel && (
+                                  <span
+                                    className={`admin-pos-item-kitchen-badge ${
+                                      isCounter
+                                        ? "is-counter"
+                                        : allSent
+                                          ? "is-sent"
+                                          : "is-pending"
+                                    }`}
+                                  >
+                                    {statusLabel}
+                                  </span>
+                                )}
                                 {item.note && (
                                   <span className="admin-pos-item-note-pill">
                                     Not: {item.note}

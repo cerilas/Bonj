@@ -107,7 +107,10 @@ export async function POST(
     session = createdSession;
   }
 
-  const shouldAutoCreatePrepTicket = Boolean(hwSettings.autoPrintKitchenOnOrder);
+  const shouldAutoCreatePrepTicket =
+    resolvedPrepStation === "counter"
+      ? Boolean(hwSettings.autoPrintCounterOnOrder)
+      : Boolean(hwSettings.autoPrintKitchenOnOrder);
   const targetPrinterConfigured =
     resolvedPrepStation === "counter"
       ? Boolean(hwSettings.cashierPrinterName)

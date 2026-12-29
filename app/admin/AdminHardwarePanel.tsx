@@ -40,8 +40,11 @@ export function AdminHardwarePanel({
   const [autoPrintCashierOnClose, setAutoPrintCashierOnClose] = useState(
     initialSettings.autoPrintCashierOnClose,
   );
+  const [autoPrintCounterOnOrder, setAutoPrintCounterOnOrder] = useState(
+    Boolean(initialSettings.autoPrintCounterOnOrder),
+  );
   const [autoPrintKitchenOnOrder, setAutoPrintKitchenOnOrder] = useState(
-    initialSettings.autoPrintKitchenOnOrder,
+    Boolean(initialSettings.autoPrintKitchenOnOrder),
   );
   const [lanIp, setLanIp] = useState("192.168.123.100");
   const [lanPort, setLanPort] = useState("9100");
@@ -86,6 +89,11 @@ export function AdminHardwarePanel({
         setCashierPrinterName(effectiveCashierPrinter);
         setKitchenPrinterName(effectiveKitchenPrinter);
         setPaperWidthMm(effectivePaper === 58 ? 58 : 80);
+        if (cloud) {
+          setAutoPrintCashierOnClose(cloud.autoPrintCashierOnClose);
+          setAutoPrintCounterOnOrder(Boolean(cloud.autoPrintCounterOnOrder));
+          setAutoPrintKitchenOnOrder(Boolean(cloud.autoPrintKitchenOnOrder));
+        }
 
         // Save snapshot of live Windows monitors & printers into DB so remote devices can inspect status
         void fetch("/api/admin/hardware", {
@@ -109,7 +117,8 @@ export function AdminHardwarePanel({
         setKitchenPrinterName(cloud.kitchenPrinterName);
         setPaperWidthMm(cloud.paperWidthMm);
         setAutoPrintCashierOnClose(cloud.autoPrintCashierOnClose);
-        setAutoPrintKitchenOnOrder(cloud.autoPrintKitchenOnOrder);
+        setAutoPrintCounterOnOrder(Boolean(cloud.autoPrintCounterOnOrder));
+        setAutoPrintKitchenOnOrder(Boolean(cloud.autoPrintKitchenOnOrder));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Donanım bilgileri yüklenemedi.");
@@ -181,6 +190,7 @@ export function AdminHardwarePanel({
           kitchenPrinterName: kitchenPrinterName.trim() || null,
           paperWidthMm,
           autoPrintCashierOnClose,
+          autoPrintCounterOnOrder,
           autoPrintKitchenOnOrder,
           ...(bridge
             ? {
@@ -357,21 +367,21 @@ export function AdminHardwarePanel({
           }`}
         >
           <div className="admin-hw-status-top">
-            <span>Kasa Yanı Termal Yazıcı</span>
+            <span>Tezgah / Kasa Yazıcısı</span>
             <strong className="admin-hw-pill">
               {!cashierPrinterName
                 ? "Seçilmedi"
-                : cashierPrinterInfo
-                  ? cashierPrinterInfo.isOnline
-                    ? "Bağlı / Hazır"
-                    : cashierPrinterInfo.statusText
-                  : "Kayıtlı"}
+                : autoPrintCounterOnOrder
+                  ? "Hesap + Sipariş Fişi"
+                  : autoPrintCashierOnClose
+                    ? "Sadece Hesap Kapama"
+                    : "Pasif"}
             </strong>
           </div>
           <p>
             {cashierPrinterName
               ? `${cashierPrinterName}${cashierPrinterInfo?.portName ? ` · ${cashierPrinterInfo.portName}` : ""}`
-              : "Aşağıdan kasa adisyon yazıcısını seçin."}
+              : "Aşağıdan tezgah / kasa adisyon yazıcısını seçin."}
           </p>
           <button
             type="button"
@@ -379,13 +389,13 @@ export function AdminHardwarePanel({
             onClick={() => void handleTestPrint("cashier")}
             disabled={!bridge || !cashierPrinterName || printingTarget !== null}
           >
-            {printingTarget === "cashier" ? "Yazdırılıyor…" : "Kasa Test Fişi Yazdır"}
+            {printingTarget === "cashier" ? "Yazdırılıyor…" : "Tezgah Test Fişi Yazdır"}
           </button>
         </div>
 
         <div
           className={`admin-hw-status-card ${
-            !kitchenPrinterName
+            !autoPrintKitchenOnOrder || !kitchenPrinterName
               ? "is-neutral"
               : kitchenPrinterInfo?.isOnline
                 ? "is-ok"
@@ -395,18 +405,20 @@ export function AdminHardwarePanel({
           <div className="admin-hw-status-top">
             <span>Mutfak Yazıcısı</span>
             <strong className="admin-hw-pill">
-              {!kitchenPrinterName
-                ? "Seçilmedi"
-                : kitchenPrinterInfo
-                  ? kitchenPrinterInfo.isOnline
-                    ? "Bağlı / Hazır"
-                    : kitchenPrinterInfo.statusText
-                  : "Kayıtlı"}
+              {!autoPrintKitchenOnOrder
+                ? "Devre Dışı (İptal)"
+                : !kitchenPrinterName
+                  ? "Seçilmedi"
+                  : kitchenPrinterInfo
+                    ? kitchenPrinterInfo.isOnline
+                      ? "Aktif / Hazır"
+                      : kitchenPrinterInfo.statusText
+                    : "Aktif (Kayıtlı)"}
             </strong>
           </div>
           <p>
             {kitchenPrinterName
-              ? `${kitchenPrinterName}${kitchenPrinterInfo?.portName ? ` · ${kitchenPrinterInfo.portName}` : ""}`
+              ? `${kitchenPrinterName}${!autoPrintKitchenOnOrder ? " · Kayıtlı (İstenildiğinde aşağıdan açılabilir)" : ""}`
               : "Aşağıdan mutfak sipariş yazıcısını seçin."}
           </p>
           <button
@@ -579,7 +591,21 @@ export function AdminHardwarePanel({
                   checked={autoPrintCashierOnClose}
                   onChange={(e) => setAutoPrintCashierOnClose(e.target.checked)}
                 />
-                <span>&quot;Kapat &amp; Fiş Yazdır&quot; işleminde kasa yazıcısından direkt bas</span>
+                <span>
+                  <b>Tezgah Yazıcısı — Müşteri Hesap Kapama Fişi:</b> &quot;Kapat &amp; Fiş
+                  Yazdır&quot; işleminde tezgahtaki yazıcıdan adisyon fişi çıkar
+                </span>
+              </label>
+              <label className="admin-hw-check">
+                <input
+                  type="checkbox"
+                  checked={autoPrintCounterOnOrder}
+                  onChange={(e) => setAutoPrintCounterOnOrder(e.target.checked)}
+                />
+                <span>
+                  <b>Tezgah Yazıcısı — Sipariş / Hazırlık Fişi:</b> Tezgah ürünü girildiğinde
+                  tezgahtaki yazıcıdan sipariş hazırlık fişi çıkar
+                </span>
               </label>
               <label className="admin-hw-check">
                 <input
@@ -587,7 +613,10 @@ export function AdminHardwarePanel({
                   checked={autoPrintKitchenOnOrder}
                   onChange={(e) => setAutoPrintKitchenOnOrder(e.target.checked)}
                 />
-                <span>Masaya ürün eklendiğinde mutfak yazıcısına otomatik fiş gönder</span>
+                <span>
+                  <b>Mutfak Yazıcısı Aktif (Sipariş Fişi):</b> Mutfak ürünü girildiğinde mutfaktaki
+                  yazıcıdan fiş çıkar (kapalıyken mutfak yazıcısı tamamen iptaldir)
+                </span>
               </label>
             </div>
           </div>

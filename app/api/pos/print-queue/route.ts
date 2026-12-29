@@ -158,15 +158,19 @@ export async function POST(request: Request) {
   }
 
   // Default action: "claim"
-  const hasKitchenPrinter = Boolean(hwSettings.kitchenPrinterName);
-  const hasCounterPrinter = Boolean(hwSettings.cashierPrinterName);
-  if (!hasKitchenPrinter && !hasCounterPrinter) {
+  const kitchenOrderPrintEnabled = Boolean(
+    hwSettings.autoPrintKitchenOnOrder && hwSettings.kitchenPrinterName,
+  );
+  const counterOrderPrintEnabled = Boolean(
+    hwSettings.autoPrintCounterOnOrder && hwSettings.cashierPrinterName,
+  );
+  if (!kitchenOrderPrintEnabled && !counterOrderPrintEnabled) {
     return utf8Json({ ok: true, jobs: [] });
   }
 
   const activeStations: Array<"kitchen" | "counter"> = [];
-  if (hasKitchenPrinter) activeStations.push("kitchen");
-  if (hasCounterPrinter) activeStations.push("counter");
+  if (kitchenOrderPrintEnabled) activeStations.push("kitchen");
+  if (counterOrderPrintEnabled) activeStations.push("counter");
 
   const stationSqlList =
     activeStations.length === 2
@@ -293,8 +297,8 @@ export async function POST(request: Request) {
     });
   }
 
-  // 2) Atomically claim unprinted customer smartphone orders (Online / Gel-Al / Masaya QR) for BOTH stations
-  if (hwSettings.autoPrintKitchenOnOrder) {
+  // 2) Atomically claim unprinted customer smartphone orders (Online / Gel-Al / Masaya QR) for enabled stations
+  if (kitchenOrderPrintEnabled || counterOrderPrintEnabled) {
     await db.execute(sql`
       insert into pos_printed_order_stations (order_id, prep_station, claimed_at, printed_at)
       select o.id, s.station, null, null
